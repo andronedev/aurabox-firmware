@@ -20,6 +20,24 @@ pub enum Color {
     White = 0b111,
 }
 
+impl Color {
+    pub const ALL: [Self; 8] = [
+        Self::Black,
+        Self::Red,
+        Self::Green,
+        Self::Yellow,
+        Self::Blue,
+        Self::Magenta,
+        Self::Cyan,
+        Self::White,
+    ];
+
+    /// From its red, green and blue bits, which the original application uses too.
+    pub fn from_bits(bits: u8) -> Option<Self> {
+        Self::ALL.get(usize::from(bits)).copied()
+    }
+}
+
 const DIGITS: [[u8; 5]; 10] = [
     [0b111, 0b101, 0b101, 0b101, 0b111],
     [0b010, 0b110, 0b010, 0b010, 0b111],
@@ -45,6 +63,10 @@ impl Canvas {
             }
         }
         canvas
+    }
+
+    pub fn get(&self, x: usize, y: usize) -> Color {
+        self.0[y][x]
     }
 
     /// Nothing happens outside of the screen.

@@ -56,6 +56,10 @@ pub struct Debounce {
 impl Debounce {
     const SAMPLES: u8 = 3;
 
+    pub const fn new() -> Self {
+        Self { held: 0, candidate: 0, samples: 0 }
+    }
+
     /// To call at a steady pace. Returns the buttons that have just been pressed.
     pub fn update(&mut self, raw: u8) -> u8 {
         if raw != self.candidate {

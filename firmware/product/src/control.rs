@@ -1,0 +1,312 @@
+//! The commands of the original application, kept so that it still works, and ours.
+//!
+//! On the serial port a command is `01 | length | command | data | checksum | 02`,
+//! with 01, 02 and 03 escaped inside. On the channel of the home, where packets keep
+//! their bounds, it is `command | data`.
+
+use display::{Canvas, Color, SIZE};
+
+const START: u8 = 1;
+const END: u8 = 2;
+const ESCAPE: u8 = 3;
+
+/// The longest command, an animation frame, takes 58 bytes.
+const LONGEST: usize = 96;
+
+/// Puts commands back together from a stream of bytes.
+pub struct Deframer {
+    bytes: [u8; LONGEST],
+    length: usize,
+    state: State,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Outside,
+    Inside,
+    Escaped,
+}
+
+impl Default for Deframer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Deframer {
+    pub const fn new() -> Self {
+        Self { bytes: [0; LONGEST], length: 0, state: State::Outside }
+    }
+
+    /// Returns the command and its data once the last byte is in.
+    pub fn push(&mut self, byte: u8) -> Option<&[u8]> {
+        match (self.state, byte) {
+            (_, START) => {
+                self.length = 0;
+                self.state = State::Inside;
+            }
+            (State::Outside, _) => {}
+            (_, END) => {
+                self.state = State::Outside;
+                return open(&self.bytes[..self.length]);
+            }
+            (State::Inside, ESCAPE) => self.state = State::Escaped,
+            (state, byte) => {
+                let byte = if state == State::Escaped { byte.wrapping_sub(ESCAPE) } else { byte };
+                self.state = State::Inside;
+                match self.bytes.get_mut(self.length) {
+                    Some(room) => {
+                        *room = byte;
+                        self.length += 1;
+                    }
+                    None => self.state = State::Outside,
+                }
+            }
+        }
+        None
+    }
+}
+
+fn open(frame: &[u8]) -> Option<&[u8]> {
+    let (covered, check) = frame.split_last_chunk::<2>()?;
+    let (length, body) = covered.split_first_chunk::<2>()?;
+    let sound = usize::from(u16::from_le_bytes(*length)) == body.len() + 2 && u16::from_le_bytes(*check) == sum(covered);
+    (sound && !body.is_empty()).then_some(body)
+}
+
+fn sum(bytes: &[u8]) -> u16 {
+    bytes.iter().fold(0, |sum, byte| sum.wrapping_add(u16::from(*byte)))
+}
+
+/// A short message ready to be sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Message {
+    bytes: [u8; 40],
+    length: u8,
+}
+
+impl Message {
+    /// At most 16 bytes, so that the frame still fits once escaped.
+    pub fn new(body: &[u8]) -> Self {
+        let mut message = Self { bytes: [0; 40], length: 0 };
+        for byte in &body[..body.len().min(16)] {
+            message.push(*byte);
+        }
+        message
+    }
+
+    fn push(&mut self, byte: u8) {
+        self.bytes[usize::from(self.length)] = byte;
+        self.length += 1;
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.length.into()]
+    }
+
+    /// As the serial port expects it.
+    pub fn framed(&self) -> Self {
+        let body = self.as_bytes();
+        let length = (body.len() as u16 + 2).to_le_bytes();
+        let check = sum(&length).wrapping_add(sum(body)).to_le_bytes();
+        let mut frame = Self { bytes: [0; 40], length: 0 };
+        frame.push(START);
+        for byte in length.iter().chain(body).chain(&check) {
+            if (START..=ESCAPE).contains(byte) {
+                frame.push(ESCAPE);
+                frame.push(byte + ESCAPE);
+            } else {
+                frame.push(*byte);
+            }
+        }
+        frame.push(END);
+        frame
+    }
+}
+
+/// The screens the original application can ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Clock,
+    Temperature,
+    Lamp,
+    Music,
+    Forest,
+    Party,
+    Rainbow,
+    Countdown,
+}
+
+impl View {
+    pub const ALL: [Self; 8] = [
+        Self::Clock,
+        Self::Temperature,
+        Self::Lamp,
+        Self::Music,
+        Self::Forest,
+        Self::Party,
+        Self::Rainbow,
+        Self::Countdown,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Time {
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+/// Lets a picture be boxed in a command without an allocator.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    SetVolume(u8),
+    GetVolume,
+    GetPlaying,
+    SetTime(Time),
+    /// 0 is off, 255 the brightest.
+    SetBrightness(u8),
+    Show(Canvas),
+    ShowFrame { index: u8, delay: u8, picture: Canvas },
+    SetView(View),
+    GetView,
+    SetLamp(Color),
+    // Ours.
+    SetPower(bool),
+    GetState,
+    SetPairing(bool),
+    PlayPause,
+    Next,
+    Previous,
+}
+
+pub mod code {
+    pub const ANSWER: u8 = 0x04;
+    pub const SET_VOLUME: u8 = 0x08;
+    pub const GET_VOLUME: u8 = 0x09;
+    pub const GET_PLAYING: u8 = 0x0B;
+    pub const SET_TIME: u8 = 0x18;
+    pub const SET_BRIGHTNESS: u8 = 0x32;
+    pub const SHOW: u8 = 0x44;
+    pub const SET_VIEW: u8 = 0x45;
+    pub const GET_VIEW: u8 = 0x46;
+    pub const SET_LAMP: u8 = 0x47;
+    pub const SHOW_FRAME: u8 = 0x49;
+    // Ours, in a range where the original firmware has no command.
+    pub const SET_POWER: u8 = 0xE0;
+    pub const GET_STATE: u8 = 0xE1;
+    pub const SET_PAIRING: u8 = 0xE2;
+    pub const PLAY_PAUSE: u8 = 0xE3;
+    pub const NEXT: u8 = 0xE4;
+    pub const PREVIOUS: u8 = 0xE5;
+}
+
+const DONE: u8 = 0x55;
+const REFUSED: u8 = 0xAA;
+
+pub fn accepted(command: u8, values: &[u8]) -> Message {
+    let mut message = Message::new(&[code::ANSWER, command, DONE]);
+    for value in &values[..values.len().min(12)] {
+        message.push(*value);
+    }
+    message
+}
+
+pub fn refused(command: u8) -> Message {
+    Message::new(&[code::ANSWER, command, REFUSED])
+}
+
+impl Command {
+    pub fn read(body: &[u8]) -> Option<Self> {
+        let (command, data) = body.split_first()?;
+        Some(match (*command, data) {
+            (code::SET_VOLUME, [level, ..]) => Self::SetVolume(*level),
+            (code::GET_VOLUME, _) => Self::GetVolume,
+            (code::GET_PLAYING, _) => Self::GetPlaying,
+            (code::SET_TIME, &[_, _, _, _, hour, minute, second, ..]) if hour < 24 && minute < 60 && second < 60 => {
+                Self::SetTime(Time { hour, minute, second })
+            }
+            (code::SET_BRIGHTNESS, [level, ..]) => Self::SetBrightness(*level),
+            (code::SHOW, [_, _, _, _, pixels @ ..]) => Self::Show(read_picture(pixels)?),
+            (code::SHOW_FRAME, [_, _, _, _, index, delay, pixels @ ..]) => {
+                Self::ShowFrame { index: *index, delay: *delay, picture: read_picture(pixels)? }
+            }
+            (code::SET_VIEW, [view, ..]) => Self::SetView(*View::ALL.get(usize::from(*view))?),
+            (code::GET_VIEW, _) => Self::GetView,
+            (code::SET_LAMP, [color, ..]) => Self::SetLamp(read_color(*color)?),
+            (code::SET_POWER, [on @ (0 | 1)]) => Self::SetPower(*on == 1),
+            (code::GET_STATE, []) => Self::GetState,
+            (code::SET_PAIRING, [on @ (0 | 1)]) => Self::SetPairing(*on == 1),
+            (code::PLAY_PAUSE, []) => Self::PlayPause,
+            (code::NEXT, []) => Self::Next,
+            (code::PREVIOUS, []) => Self::Previous,
+            _ => return None,
+        })
+    }
+}
+
+fn read_color(value: u8) -> Option<Color> {
+    Color::from_bits(value)
+}
+
+/// Two pixels per byte, the low half first, row by row.
+fn read_picture(bytes: &[u8]) -> Option<Canvas> {
+    let bytes: &[u8; SIZE * SIZE / 2] = bytes.try_into().ok()?;
+    Some(Canvas::from_fn(|x, y| {
+        let i = y * SIZE + x;
+        Color::from_bits(bytes[i / 2] >> (4 * (i % 2)) & 7).unwrap_or(Color::Black)
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unframe(bytes: &[u8]) -> Vec<Vec<u8>> {
+        let mut deframer = Deframer::new();
+        bytes.iter().filter_map(|byte| deframer.push(*byte).map(<[u8]>::to_vec)).collect()
+    }
+
+    #[test]
+    fn a_frame_of_the_original_application_is_understood() {
+        // "Set the view to temperature": the 1 and the 3 travel escaped.
+        let frame = [0x01, 0x03, 0x07, 0x00, 0x45, 0x03, 0x04, 0x4A, 0x00, 0x02];
+        assert_eq!(unframe(&frame), [[0x45, 0x01]]);
+        assert_eq!(Command::read(&[0x45, 0x01]), Some(Command::SetView(View::Temperature)));
+    }
+
+    #[test]
+    fn answers_survive_the_escaping_and_the_noise() {
+        for value in 0..=255 {
+            let message = accepted(code::GET_VOLUME, &[value, 1, 2, 3]);
+            let mut bytes = vec![0x99, 0x01, 0x07];
+            bytes.extend(message.framed().as_bytes());
+            assert_eq!(unframe(&bytes), [message.as_bytes()]);
+        }
+    }
+
+    #[test]
+    fn a_damaged_or_endless_frame_is_dropped() {
+        let mut frame = accepted(code::GET_VIEW, &[9]).framed().as_bytes().to_vec();
+        frame[4] ^= 0x10;
+        assert!(unframe(&frame).is_empty());
+        assert!(unframe(&[&[1][..], &[7; 500], &[2]].concat()).is_empty());
+        assert!(unframe(&[1, 2, 1, 4, 2, 1, 4, 0, 4, 0, 2]).is_empty());
+    }
+
+    #[test]
+    fn pictures_are_read_low_half_first() {
+        let mut body = vec![code::SHOW, 0, 0x0A, 0x0A, 0x04];
+        body.extend([0; 50]);
+        body[5] = 0x21;
+        body[54] = 0x70;
+        let Some(Command::Show(picture)) = Command::read(&body) else { panic!("a picture") };
+        let mut expected = Canvas::from_fn(|_, _| Color::Black);
+        expected.set(0, 0, Color::Red);
+        expected.set(1, 0, Color::Green);
+        expected.set(9, 9, Color::White);
+        assert_eq!(picture, expected);
+        assert_eq!(Command::read(&body[..54]), None);
+    }
+}

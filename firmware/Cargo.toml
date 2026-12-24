@@ -1,6 +1,6 @@
 [workspace]
-members = ["display", "ram", "sensors"]
-default-members = ["display", "sensors"]
+members = ["audio", "bluetooth", "display", "player", "product", "ram", "sensors"]
+default-members = ["audio", "bluetooth", "display", "player", "product", "sensors"]
 resolver = "3"
 
 [workspace.package]
@@ -13,3 +13,7 @@ panic = "abort"
 opt-level = 3
 lto = true
 codegen-units = 1
+
+# The tests play minutes of music.
+[profile.test]
+opt-level = 2
