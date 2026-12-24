@@ -1,6 +1,6 @@
 """Run ram-demo.bin in an ARM emulator with a model of the LED chips.
 
-Needs unicorn. Usage: emulate_demo.py firmware/target/ram-demo.bin
+Needs unicorn. Usage: emulate_demo.py firmware/target/ram-demo.bin [clock register]
 Time is simulated from register accesses, so speeds are not those of the box.
 """
 import struct, sys
@@ -8,8 +8,9 @@ import struct, sys
 from unicorn import UC_ARCH_ARM, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_ARM, Uc
 from unicorn.arm_const import *
 
-CLOCK, DATA, TIMER = [6, 49, 38], [50, 48, 1], 0x400018
-regs = {a: 0xFFFFFFFF for a in (0x400074, 0x400108, 0x40007C, 0x400084)} | {0x400080: 0, 0x400088: 0, TIMER: 0}
+CLOCK, DATA, TIMER, SPEED = [6, 49, 38], [50, 48, 1], 0x400018, 0x400004
+speed = int(sys.argv[2], 0) if len(sys.argv) > 2 else 0x0802000C
+regs = {a: 0xFFFFFFFF for a in (0x400074, 0x400108, 0x40007C, 0x400084)} | {0x400080: 0, 0x400088: 0, TIMER: 0, SPEED: speed}
 now, deadline, scenes, errors = 0.0, 0.0, [], []
 
 
@@ -80,7 +81,9 @@ def draw(memory):
 
 kept = [s for i, s in enumerate(scenes) if i == 0 or s[1] != scenes[i - 1][1]]
 print(f"returned after {now / 1e6:.1f} s, {len(scenes)} frames sent, {len(kept)} changes, controls {[hex(c.control) for c in chips]}")
-print("report", struct.unpack("<2I", mu.mem_read(0x80FFC0, 8)))
+report = struct.unpack("<8I", mu.mem_read(0x80FFC0, 32))
+print("report", [hex(report[0]), *report[1:4]], [hex(report[4]), *report[5:]])
+if regs[SPEED] != speed or pin(41): errors.append("clock or power not put back")
 for t, memory, power in kept[:6]: print(f"at {t / 1e6:.2f} s, main power {power}"); draw(memory)
 print("colours of the last cycle:", ["".join(".RGYBMCW"[sum((m[2][0 * 3 + k] >> 4 & 1) << k for k in range(3))]) for _, m, _ in scenes[-6:]])
 if errors: sys.exit(f"errors: {sorted(set(errors))[:5]}")

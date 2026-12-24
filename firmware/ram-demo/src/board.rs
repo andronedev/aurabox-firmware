@@ -18,8 +18,20 @@ struct Bank {
 
 const BANKS: [Bank; 2] = [Bank { input: 0x40_007C, output: 0x40_0080 }, Bank { input: 0x40_0084, output: 0x40_0088 }];
 
-const CLOCK_PINS: [u8; CHIPS] = [6, 49, 38];
-const DATA_PINS: [u8; CHIPS] = [50, 48, 1];
+/// Bits 5:0 = N, for a PLL at 4N + 180 MHz; bits 20:17 = A; bit 15 = fast mode.
+const CLOCK: usize = 0x40_0004;
+const FAST_MODE: u32 = 1 << 15;
+/// The highest speed in the chip's documentation.
+const MAX_CPU_MHZ: u32 = 200;
+
+/// Clock pins of chips 0, 1 and 2, then their data pins: 6, 49, 38 and 50, 48, 1.
+const CLOCK_A: u32 = 1 << 6;
+const CLOCK_B: u32 = 1 << (49 - 32) | 1 << (38 - 32);
+const DATA_0_B: u32 = 50 - 32;
+const DATA_1_B: u32 = 48 - 32;
+const DATA_2_A: u32 = 1;
+const DATA_A: u32 = 1 << DATA_2_A;
+const DATA_B: u32 = 1 << DATA_0_B | 1 << DATA_1_B;
 
 fn modify(address: usize, clear: u32, set: u32) {
     // SAFETY: only called with the register addresses above, by the single thread that runs here.
@@ -64,6 +76,43 @@ pub fn set_main_power(on: bool) {
     modify(BANKS[1].input, PIN, 0);
 }
 
+pub fn clock_register() -> u32 {
+    // SAFETY: reading the clock register has no effect.
+    unsafe { read_volatile(CLOCK as *const u32) }
+}
+
+/// Runs the processor at PLL / (A + 1) instead of the slower peripheral clock, as
+/// the original application does (`0x8293D4`). The PLL does not change, so USB and
+/// the timer keep their speed. Does nothing beyond the chip's limit.
+pub fn set_fast_mode(on: bool) {
+    let clock = clock_register();
+    let pll = 4 * (clock & 0x3F) + 180;
+    let divider = (clock >> 17 & 0xF) + 1;
+    if on && pll <= MAX_CPU_MHZ * divider {
+        modify(CLOCK, 0, FAST_MODE);
+    } else {
+        modify(CLOCK, FAST_MODE, 0);
+    }
+}
+
+/// How many times a pin register can be written in a millisecond.
+pub fn pin_writes_per_ms() -> u32 {
+    // SAFETY: reads a GPIO output register, then writes the same value back.
+    let pins = unsafe { read_volatile(BANKS[0].output as *const u32) };
+    let millisecond = Countdown::start(1_000);
+    let mut writes = 0;
+    while millisecond.running() {
+        for _ in 0..16 {
+            write_a(pins);
+            write_a(pins);
+            write_a(pins);
+            write_a(pins);
+        }
+        writes += 64;
+    }
+    writes
+}
+
 #[inline(always)]
 fn spin(turns: u32) {
     for _ in 0..turns {
@@ -103,26 +152,28 @@ pub fn set_instruction_cache(on: bool) {
     }
 }
 
-/// The bits of `pins` in each GPIO bank.
-const fn masks(pins: [u8; CHIPS]) -> [u32; 2] {
-    let mut masks = [0; 2];
-    let mut i = 0;
-    while i < CHIPS {
-        masks[pins[i] as usize / 32] |= 1 << (pins[i] % 32);
-        i += 1;
-    }
-    masks
-}
-
-const CLOCK: [u32; 2] = masks(CLOCK_PINS);
-const DATA: [u32; 2] = masks(DATA_PINS);
-
 /// The lines of the LED drivers.
+///
+/// Data in RAM is not cached here, so the bit loop has to stay in registers:
+/// it decides how many frames fit in one slot of the chips' scan.
 pub struct Leds {
     /// Turns of `spin` that hold a level for the 400 ns the chips ask for.
     hold: u32,
     /// The other pins of each bank, kept as they were when the message started.
-    others: [u32; 2],
+    others_a: u32,
+    others_b: u32,
+}
+
+#[inline(always)]
+fn write_a(pins: u32) {
+    // SAFETY: a GPIO output register, driven by the single thread that runs here.
+    unsafe { write_volatile(BANKS[0].output as *mut u32, pins) }
+}
+
+#[inline(always)]
+fn write_b(pins: u32) {
+    // SAFETY: as in `write_a`.
+    unsafe { write_volatile(BANKS[1].output as *mut u32, pins) }
 }
 
 impl Leds {
@@ -130,69 +181,57 @@ impl Leds {
         // Pins 48-50, 1 and 6, then 38, as plain GPIO.
         modify(PINMUX_A, 0b111 << 5 | 0b11 << 17 | 0b11 << 19, 0);
         modify(PINMUX_B, 0b111 << 19, 0);
-        for (bank, pins) in BANKS.iter().zip([CLOCK[0] | DATA[0], CLOCK[1] | DATA[1]]) {
+        for (bank, pins) in BANKS.iter().zip([CLOCK_A | DATA_A, CLOCK_B | DATA_B]) {
             modify(bank.output, 0, pins);
             modify(bank.input, pins, 0);
         }
-        Self { hold: spins_per_ms / 2_500 + 1, others: [0; 2] }
+        Self { hold: spins_per_ms.div_ceil(2_500), others_a: 0, others_b: 0 }
     }
-
-    #[inline(always)]
-    fn set(&self, pins: [u32; 2]) {
-        for ((bank, pins), others) in BANKS.iter().zip(pins).zip(self.others) {
-            // SAFETY: a GPIO output register, driven by the single thread that runs here.
-            unsafe { write_volatile(bank.output as *mut u32, others | pins) }
-        }
-    }
-
-    #[inline(always)]
-    fn hold(&self, pins: [u32; 2]) {
-        self.set(pins);
-        spin(self.hold);
-    }
-}
-
-/// `bits` holds the next bit of each chip in its lowest position.
-#[inline(always)]
-fn data_pins(bits: [u32; CHIPS]) -> [u32; 2] {
-    let mut pins = [0; 2];
-    for (bit, pin) in bits.into_iter().zip(DATA_PINS) {
-        pins[usize::from(pin / 32)] |= (bit & 1) << (pin % 32);
-    }
-    pins
-}
-
-#[inline(always)]
-fn with_clock(pins: [u32; 2]) -> [u32; 2] {
-    [pins[0] | CLOCK[0], pins[1] | CLOCK[1]]
 }
 
 impl Lines for Leds {
     fn start(&mut self) {
-        for (others, (bank, pins)) in self.others.iter_mut().zip(BANKS.iter().zip(with_clock(DATA))) {
-            // SAFETY: as in `set`.
-            *others = unsafe { read_volatile(bank.output as *const u32) } & !pins;
-        }
-        self.hold(with_clock([0; 2]));
-        self.set([0; 2]);
+        // SAFETY: as in `write_a`.
+        let (a, b) = unsafe { (read_volatile(BANKS[0].output as *const u32), read_volatile(BANKS[1].output as *const u32)) };
+        self.others_a = a & !(CLOCK_A | DATA_A);
+        self.others_b = b & !(CLOCK_B | DATA_B);
+        write_a(self.others_a | CLOCK_A);
+        write_b(self.others_b | CLOCK_B);
+        spin(self.hold);
+        write_a(self.others_a);
+        write_b(self.others_b);
     }
 
+    #[inline(always)]
     fn send(&mut self, bytes: [u8; CHIPS]) {
-        let mut bits = bytes.map(u32::from);
+        let (others_a, others_b, hold) = (self.others_a, self.others_b, self.hold);
+        let mut bits = u32::from(bytes[0]) | u32::from(bytes[1]) << 8 | u32::from(bytes[2]) << 16;
         for _ in 0..8 {
-            let pins = data_pins(bits);
-            self.hold(pins);
-            self.hold(with_clock(pins));
-            // The clock falls on its own: a chip with its data in the other bank
-            // would see a start or a stop if both changed in the same step.
-            self.set(pins);
-            bits = bits.map(|bits| bits >> 1);
+            // The clocks are low here. Chip 2 has its clock in bank B and its data in
+            // bank A, so A may only change once the clocks of B have fallen.
+            let a = others_a | (bits >> 16 & 1) << DATA_2_A;
+            write_a(a);
+            let b = others_b | (bits & 1) << DATA_0_B | (bits >> 8 & 1) << DATA_1_B;
+            write_b(b);
+            spin(hold / 2);
+            write_a(a | CLOCK_A);
+            write_b(b | CLOCK_B);
+            bits >>= 1;
+            spin(hold);
+            write_b(b);
+            write_a(a);
         }
     }
 
     fn stop(&mut self) {
-        self.hold([0; 2]);
-        self.hold(with_clock([0; 2]));
-        self.hold(with_clock(DATA));
+        write_a(self.others_a);
+        write_b(self.others_b);
+        spin(self.hold);
+        write_a(self.others_a | CLOCK_A);
+        write_b(self.others_b | CLOCK_B);
+        spin(self.hold);
+        write_a(self.others_a | CLOCK_A | DATA_A);
+        write_b(self.others_b | CLOCK_B | DATA_B);
+        spin(self.hold);
     }
 }

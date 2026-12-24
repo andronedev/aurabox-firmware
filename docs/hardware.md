@@ -45,3 +45,11 @@ The TM1640 datasheet, taken as the equivalent part, gives one 500 us slot per gr
 ### Line order
 
 Chip 2 has its clock and its data in different GPIO banks, so they cannot change together: lower the clock first, then change the data. Otherwise the chip sees a start or a stop.
+
+### Speed
+
+Second line driver, on the box on 2026-12-24: 513 frames per second, and the orange heart still flickers while the red one, sent once, is stable. The bit loop now stays in registers (6 pin writes per bit). Whether this is enough has to be measured on the box.
+
+### Processor clock
+
+`0x400004`: bits 5:0 = N, PLL = 4N + 180 MHz; bits 20:17 = A; bit 15 = fast mode. With bit 15 at 0 the processor runs at the slower peripheral clock, with 1 at PLL / (A + 1). Read from the original application, which flips that bit alone in `0x8293D4` and computes the speeds in `0x80488C` and `0x8B6962`. `ram-demo` uses it for its second scene, refuses anything above 200 MHz, and puts the bit back at the end. Not tried on the box yet.

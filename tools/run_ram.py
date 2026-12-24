@@ -27,8 +27,9 @@ def run(box, program):
         try:
             if box.read_cmd(IDENTIFY, 13) == b"ANYKA DESIGNE":
                 print(f"finished in about {time.time() - start:.0f} s, the box answers again")
-                spins, rate = struct.unpack("<2I", box.memory(REPORT, 64)[:8])
-                print(f"processor: {spins} spins per ms; screen: {rate} frames per second")
+                report = struct.unpack("<8I", box.memory(REPORT, 64)[:32])
+                for number, (clock, spins, writes, rate) in enumerate((report[:4], report[4:]), 1):
+                    print(f"{number}: clock {clock:#010x}, {spins} spins and {writes} pin writes per ms, {rate} frames per second")
                 return
         except usb.core.USBTimeoutError:
             pass
