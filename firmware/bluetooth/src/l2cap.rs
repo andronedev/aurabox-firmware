@@ -11,7 +11,7 @@ const CHANNELS: usize = 8;
 const FIRST: u16 = 0x40;
 const SIGNALLING: u16 = 1;
 
-pub const ACL_ROOM: usize = 4096;
+pub const ACL_ROOM: usize = 3072;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Service {

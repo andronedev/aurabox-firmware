@@ -53,7 +53,9 @@ impl Decoder {
     }
 
     /// Decodes a packet: one `AudioMuxElement`, without the header of RTP. A packet split by the
-    /// radio link has to be put together first.
+    /// radio link has to be put together first. Takes about 2.5 KB of stack: not inlined, so that
+    /// the caller does not take them too.
+    #[inline(never)]
     pub fn decode(&mut self, packet: &[u8], out: &mut [i16]) -> Result<Decoded, Error> {
         let mut reader = BitReader::new(packet);
         let same_config = reader.read_flag();

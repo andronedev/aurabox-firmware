@@ -3,6 +3,7 @@
 Needs unicorn and bumble. Usage: speaker.py [part of a test name]
 """
 import asyncio, logging, math, os, random, subprocess, sys, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "tools"))
@@ -15,11 +16,13 @@ from bumble.transport.common import AsyncPipeSink
 
 import speaker_log
 from bluetooth import BOX, PHONE, Radio, Trust
-from chip import START, Chip
+from chip import STACK, START, Chip
 
 ROOT = Path(__file__).parent.parent
 PROGRAM = ROOT / "firmware/target/speaker.bin"
 ENTRY = 0x804040
+LIMIT = 400  # seconds; a test takes about ten on a computer at rest
+MEMORY_END = 0x825700
 PATCH, PATCH_LENGTH, CONFIG, ADDRESS = 0xC6490, 19060, 0xC6450, 0x1C05F4
 
 
@@ -138,6 +141,14 @@ class World:
         self.chip.held.discard(gpio)
         await self.wait(80)
 
+    async def end(self):
+        """Both volume buttons for a while. Returns the last value of each note."""
+        self.chip.held |= {0, 15}
+        await asyncio.wait([self.running])
+        log = self.log()
+        assert self.chip.finished and log[-1][1] == "Ended", speaker_log.show(log)
+        return {name: value for _, name, value in log}
+
     async def start(self):
         await self.phone.power_on()
         await self.phone.set_connectable(True)
@@ -150,19 +161,27 @@ class World:
         await self.sees("Secured")
         return connection
 
-    async def play(self, connection, frames, rate=44100):
-        """Streams SBC frames at the pace of the box's clock."""
+    async def play(self, connection, frames, rate=44100, lost=()):
+        """Streams SBC frames, or AAC ones, at the pace of the box's clock."""
+        is_aac = isinstance(frames[0], AacPacket)
         protocol = await avdtp.Protocol.connect(connection, (1, 3))
         await protocol.discover_remote_endpoints()
-        sink = protocol.find_remote_sink_by_codec(avdtp.AVDTP_AUDIO_MEDIA_TYPE, a2dp.CodecType.SBC)
         sbc = a2dp.SbcMediaCodecInformation
         frequency = {44100: sbc.SamplingFrequency.SF_44100, 48000: sbc.SamplingFrequency.SF_48000}[rate]
+        information = sbc(
+            sampling_frequency=frequency, channel_mode=sbc.ChannelMode.JOINT_STEREO, block_length=sbc.BlockLength.BL_16,
+            subbands=sbc.Subbands.S_8, allocation_method=sbc.AllocationMethod.LOUDNESS,
+            minimum_bitpool_value=2, maximum_bitpool_value=53)
+        kind, group_size, samples = a2dp.CodecType.SBC, 5, 640
+        if is_aac:
+            aac = a2dp.AacMediaCodecInformation
+            information = aac(
+                object_type=aac.ObjectType.MPEG_2_AAC_LC, channels=aac.Channels.STEREO, vbr=1, bitrate=256_000,
+                sampling_frequency={44100: aac.SamplingFrequency.SF_44100, 48000: aac.SamplingFrequency.SF_48000}[rate])
+            kind, group_size, samples = a2dp.CodecType.MPEG_2_4_AAC, 1, 1024
+        sink = protocol.find_remote_sink_by_codec(avdtp.AVDTP_AUDIO_MEDIA_TYPE, kind)
         chosen = avdtp.MediaCodecCapabilities(
-            media_type=avdtp.AVDTP_AUDIO_MEDIA_TYPE, media_codec_type=a2dp.CodecType.SBC,
-            media_codec_information=sbc(
-                sampling_frequency=frequency, channel_mode=sbc.ChannelMode.JOINT_STEREO, block_length=sbc.BlockLength.BL_16,
-                subbands=sbc.Subbands.S_8, allocation_method=sbc.AllocationMethod.LOUDNESS,
-                minimum_bitpool_value=2, maximum_bitpool_value=53))
+            media_type=avdtp.AVDTP_AUDIO_MEDIA_TYPE, media_codec_type=kind, media_codec_information=information)
         world, sent = self, 0
 
         class Pump:
@@ -178,12 +197,13 @@ class World:
             async def send(self, channel):
                 nonlocal sent
                 begin, first = world.chip.now, sent
-                while sent * 5 < len(frames):
-                    group = frames[sent * 5:sent * 5 + 5]
-                    packet = avdtp.MediaPacket(2, 0, 0, 0, sent & 0xFFFF, sent * 640, 0, [], 96, bytes([len(group)]) + b"".join(group))
-                    channel.write(bytes(packet))
+                while sent * group_size < len(frames):
+                    group = frames[sent * group_size:(sent + 1) * group_size]
+                    payload = b"".join(group) if is_aac else bytes([len(group)]) + b"".join(group)
+                    packet = avdtp.MediaPacket(2, 0, 0, 1, sent & 0xFFFF, sent * samples, 0, [], 96, payload)
+                    if sent not in lost: channel.write(bytes(packet))
                     sent += 1
-                    while world.chip.now < begin + (sent - first) * 640e6 / rate: await asyncio.sleep(0)
+                    while world.chip.now < begin + (sent - first) * samples * 1e6 / rate: await asyncio.sleep(0)
 
         stream = await protocol.create_stream(protocol.add_source(chosen, Pump()), sink)
         await stream.start()
@@ -204,6 +224,23 @@ def encode(rate, seconds, *notes):
     return [stream[i:i + length] for i in range(0, len(stream) - length + 1, length)]
 
 
+class AacPacket(bytes):
+    """One frame with its configuration."""
+
+
+def encode_aac(rate, seconds, note, bitrate="256k"):
+    source = f"0.25*sin(2*PI*{note}*t)"
+    stream = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc={source}|{source}:s={rate}:d={seconds}",
+         "-c:a", "aac", "-b:a", bitrate, "-f", "latm", "-smc-interval", "1", "-"], stdout=subprocess.PIPE, check=True).stdout
+    packets = []
+    while stream:
+        length = int.from_bytes(stream[1:3], "big") & 0x1FFF
+        packets.append(AacPacket(stream[3:3 + length]))
+        stream = stream[3 + length:]
+    return packets
+
+
 def purity(samples, note, rate):
     """How far everything but this note is below it, in dB."""
     angle = 2 * math.pi * note / rate
@@ -215,6 +252,15 @@ def purity(samples, note, rate):
     signal = sum((a * x + b * y) ** 2 for x, y in zip(c, s))
     noise = sum((v - a * x - b * y) ** 2 for v, x, y in zip(samples, c, s))
     return 10 * math.log10(signal / max(noise, 1e-9))
+
+
+def best_purity(samples, note, rate):
+    """The box follows the clock of the phone: the note is a little off its converter's."""
+    best, step = 1.0, 2.5e-4
+    while step > 1e-6:
+        best = max((best + k * step for k in range(-8, 9)), key=lambda off: purity(samples, note * off, rate))
+        step /= 6
+    return purity(samples, note * best, rate)
 
 
 def check_quiet_switching(chip):
@@ -234,22 +280,22 @@ def load(world, since, idle):
     return 100 - 100 * (world.chip.idle - idle) / (world.chip.now - since)
 
 
-async def test_music_from_a_new_phone(world, rate=44100):
+async def test_music_from_a_new_phone(world, rate=44100, encoder=encode):
     assert not [n for _, n, _ in world.log() if "Fault" in str(n)]
     chime = world.sound()
     assert 1_000 < max(map(abs, chime)) < 3_000, "two soft notes at the start"
     connection = await world.connect()
     await world.sees("Paired")
-    stream = await world.play(connection, encode(rate, 4, 1000), rate)
+    stream = await world.play(connection, encoder(rate, 4, 1000), rate)
     await world.sees("StreamStarted")
     await world.wait(1_500)
     begin, idle, dry = world.chip.now, world.chip.idle, world.chip.dry
     await world.wait(1_000)
     heard = world.sound(begin)
     print(f"    {len(heard)} samples, peak {max(map(abs, heard))}, processor {load(world, begin, idle):.0f} %")
-    # The box follows the clock of the phone: the note is a little off its converter's.
-    best = max(purity(heard[:4096], 1000 * (1 + k / 4000), world.chip.rate()) for k in range(-10, 11))
-    assert best > 40, f"{best:.0f} dB"
+    best = best_purity(heard[:4096], 1000, world.chip.rate())
+    print(f"    everything but the note is {best:.0f} dB below it")
+    assert best > 50, f"{best:.0f} dB"
     assert world.chip.dry == dry, "the converter ran dry"
     await stream.stop()
     await world.sees("StreamStopped")
@@ -259,6 +305,28 @@ async def test_music_from_a_new_phone(world, rate=44100):
 
 async def test_music_at_48_khz(world):
     await test_music_from_a_new_phone(world, 48000)
+
+
+async def test_music_in_aac(world):
+    await test_music_from_a_new_phone(world, 44100, encode_aac)
+
+
+async def test_music_in_aac_at_48_khz(world):
+    await test_music_from_a_new_phone(world, 48000, encode_aac)
+
+
+async def test_lost_packets_do_not_click(world):
+    connection = await world.connect()
+    await world.play(connection, encode_aac(44100, 4, 440), lost={60, 90, 91})
+    await world.wait(3_000)
+    last = 0
+    for t, _, _, amplifier, block in world.chip.heard:
+        if amplifier and t > 2.8e6:
+            step = max(abs(a - b) for a, b in zip([last, *block], block))
+            assert step < 130, f"a jump of {step} at {t / 1e6:.3f} s"
+        last = block[-1]
+    values = await world.end()
+    assert (values["Missing"], values.get("Damaged", 0), values.get("Gaps", 0)) == (3, 0, 0), values
 
 
 async def test_standby_and_music_wakes_it(world):
@@ -328,14 +396,7 @@ async def test_the_original_application(world):
 
 async def test_it_ends_and_knows_its_phone_next_time(world):
     await (await world.connect()).disconnect()
-    world.chip.held |= {0, 15}
-    for _ in range(500):
-        if world.chip.finished: break
-        try: await world.wait(10)
-        except AssertionError: break
-    chip = world.chip
-    assert chip.finished and [n for _, n, _ in world.log()][-1] == "Ended", speaker_log.show(world.log())
-    values = {n: v for _, n, v in world.log()}
+    values, chip = await world.end(), world.chip
     assert values["AnswersWithMainPower"] == values["AnswersWithoutMainPower"] == 1, values
     assert not chip.is_lit() and not chip.pin(41) and not chip.pin(34) and not chip.pin(7), "everything is off"
     for address in (0x410000, 0x410020, 0x436000, 0x400034, 0x400038): assert chip.regs[address] == START.get(address, 0), hex(address)
@@ -372,7 +433,12 @@ async def attempt(name, test):
         await test(world)
         assert not world.chip.errors, "\n".join(world.chip.errors)
         check_quiet_switching(world.chip)
-        print(f"ok   {name} ({world.chip.now / 1e6:.1f} s in {time.time() - begin:.1f} s)")
+        stack = bytes(world.chip.mu.mem_read(MEMORY_END, STACK - MEMORY_END))
+        paint = bytes.fromhex("3CA5C35A")
+        used = next(i for i in range(0, len(stack), 4) if stack[i:i + 4] != paint)
+        spare = min(used, world.chip.deepest - MEMORY_END)
+        assert spare > 600, f"only {spare} bytes of the stack are left"
+        print(f"ok   {name} ({world.chip.now / 1e6:.1f} s in {time.time() - begin:.1f} s, {spare} bytes of stack left)")
         return 0
     except Exception as error:
         print(f"FAIL {name}: {error!r}\n{speaker_log.show(world.log())}\n" + "\n".join(world.chip.errors))
@@ -383,14 +449,16 @@ def main(part):
     names = [name[5:] for name in globals() if name.startswith("test_") and part in name]
     if len(names) == 1:
         logging.disable(logging.CRITICAL)
-        code = asyncio.run(asyncio.wait_for(attempt(names[0], globals()["test_" + names[0]]), 55))
+        try: code = asyncio.run(asyncio.wait_for(attempt(names[0], globals()["test_" + names[0]]), LIMIT))
+        except TimeoutError: code = print(f"FAIL {names[0]}: not finished after {LIMIT} s") or 1
         sys.stdout.flush()
         os._exit(code)
     # Each in its own process: an emulated box fills a core.
-    runs = [subprocess.Popen([sys.executable, __file__, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in names]
-    outputs = [(run.communicate()[0], run.returncode) for run in runs]
-    print("".join(output for output, _ in outputs), end="")
-    sys.exit(any(code for _, code in outputs))
+    def run(name):
+        done = subprocess.run([sys.executable, __file__, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        print(done.stdout, end="", flush=True)
+        return done.returncode
+    with ThreadPoolExecutor(3) as pool: sys.exit(any(list(pool.map(run, names))))
 
 
 if __name__ == "__main__":

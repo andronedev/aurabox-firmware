@@ -628,7 +628,9 @@ impl Host {
         Some(())
     }
 
-    /// Puts the pieces of a packet back together.
+    /// Puts the pieces of a packet back together. Not inlined: the caller would keep room
+    /// for a whole packet on its stack.
+    #[inline(never)]
     fn data(&mut self, mut reader: Reader<'_>, app: &mut impl App) -> Option<()> {
         const CONTINUES: u16 = 0b01;
         let (header, _length) = (reader.le16()?, reader.le16()?);

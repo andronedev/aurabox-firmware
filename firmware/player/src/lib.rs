@@ -9,6 +9,7 @@ mod resampler;
 mod shaper;
 mod taps;
 
+use audio::Concealment;
 use bluetooth::avdtp::{Codec, Format, Media};
 
 pub use analyser::Analyser;
@@ -23,8 +24,8 @@ pub const DELAY: u16 = 1_700;
 /// The waiting line the player aims at, in milliseconds. Long enough for a lost radio
 /// packet to be sent again several times.
 const TARGET: u32 = 150;
-/// The largest block a decoder gives: one AAC frame.
-const BLOCK: usize = 1_024;
+/// The largest block a decoder gives.
+const BLOCK: usize = audio::aac::FRAME;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -49,6 +50,8 @@ pub struct Player {
     format: Option<Format>,
     packets: Packets,
     sbc: audio::sbc::Decoder,
+    aac: audio::aac::Decoder,
+    concealment: Concealment,
     block: [i16; BLOCK],
     length: usize,
     position: usize,
@@ -56,6 +59,10 @@ pub struct Player {
     shaper: Shaper,
     analyser: Analyser,
     next_sequence: Option<u16>,
+    /// The time of a frame that goes on in the next packet.
+    unfinished: Option<u32>,
+    /// Samples in the last packet: a lost one had as many.
+    packet_samples: u32,
     /// The rate of the converter.
     output_rate: u32,
     /// The length of the line over the last seconds, in 256ths of a sample.
@@ -76,6 +83,8 @@ impl Player {
             format: None,
             packets: Packets::new(),
             sbc: audio::sbc::Decoder::new(),
+            aac: audio::aac::Decoder::new(),
+            concealment: Concealment::new(),
             block: [0; BLOCK],
             length: 0,
             position: 0,
@@ -83,6 +92,8 @@ impl Player {
             shaper: Shaper::new(),
             analyser: Analyser::new(),
             next_sequence: None,
+            unfinished: None,
+            packet_samples: 0,
             output_rate: 44_100,
             average: 0,
             counters: Counters { packets: 0, missing: 0, damaged: 0, gaps: 0 },
@@ -106,9 +117,13 @@ impl Player {
         self.state = State::Stopped;
         self.packets.clear();
         self.sbc.reset();
+        self.aac.reset();
+        self.concealment = Concealment::new();
         self.length = 0;
         self.position = 0;
         self.next_sequence = None;
+        self.unfinished = None;
+        self.packet_samples = 0;
         self.average = 0;
         self.resampler.reset();
         self.shaper.reset();
@@ -133,20 +148,40 @@ impl Player {
     pub fn receive(&mut self, media: &Media<'_>) {
         let (Some(format), false) = (self.format, self.state == State::Stopped) else { return };
         self.counters.packets += 1;
-        if let Some(expected) = self.next_sequence {
-            let missing = media.sequence.wrapping_sub(expected);
-            if missing < 0x100 {
-                self.counters.missing += u32::from(missing);
-            }
-        }
+        let missing = self.next_sequence.map_or(0, |expected| media.sequence.wrapping_sub(expected));
         self.next_sequence = Some(media.sequence.wrapping_add(1));
-        let content = match format.codec {
-            Codec::Sbc => read_sbc_header(media.payload),
-            _ => None,
+        // More than that is not a loss, but a phone that started its numbers again.
+        if missing < 0x100 {
+            self.counters.missing += u32::from(missing);
+            self.keep_places(missing, format.sample_rate);
+        }
+
+        let goes_on = missing == 0 && self.unfinished == Some(media.timestamp);
+        self.unfinished = (format.codec == Codec::Aac && !media.is_last).then_some(media.timestamp);
+        let is_kept = if goes_on {
+            self.packets.extend(media.payload)
+        } else {
+            let content = match format.codec {
+                Codec::Sbc => read_sbc_header(media.payload),
+                Codec::Aac => (!media.payload.is_empty()).then_some((BLOCK as u32, media.payload)),
+            };
+            content.is_some_and(|(samples, frames)| {
+                self.packet_samples = samples;
+                self.packets.push(frames, samples)
+            })
         };
-        match content {
-            Some((samples, frames)) if self.packets.push(frames, samples) => {}
-            _ => self.counters.damaged += 1,
+        if !is_kept {
+            self.counters.damaged += 1;
+        }
+    }
+
+    /// Packets have been lost while the music plays: time goes on without them.
+    fn keep_places(&mut self, lost: u16, sample_rate: u32) {
+        for _ in 0..lost {
+            if self.state != State::Playing || self.waiting() > 2 * TARGET * sample_rate / 1_000 {
+                return;
+            }
+            self.packets.push(&[], self.packet_samples);
         }
     }
 
@@ -215,20 +250,26 @@ impl Player {
     fn decode(&mut self) -> bool {
         self.position = 0;
         self.length = 0;
-        while let Some(frames) = self.packets.front() {
-            match self.sbc.decode(frames, &mut self.block) {
-                Ok(decoded) => {
-                    self.length = decoded.samples;
-                    self.packets.advance(decoded.consumed, decoded.samples as u32);
-                    return true;
-                }
-                Err(_) => {
-                    self.counters.damaged += 1;
-                    self.packets.drop_front();
-                }
+        let (Some(format), Some((bytes, samples))) = (self.format, self.packets.front()) else { return false };
+        let decoded = match format.codec {
+            _ if bytes.is_empty() => None,
+            Codec::Sbc => self.sbc.decode(bytes, &mut self.block).ok(),
+            Codec::Aac => self.aac.decode(bytes, &mut self.block).ok(),
+        };
+        if let Some(decoded) = decoded {
+            self.length = decoded.samples;
+            self.packets.advance(decoded.consumed, decoded.samples as u32);
+            self.concealment.received(&mut self.block[..self.length]);
+        } else {
+            if !bytes.is_empty() {
+                self.counters.damaged += 1;
+                self.packets.empty_front();
             }
+            self.length = samples.min(BLOCK);
+            self.packets.advance(0, self.length as u32);
+            self.concealment.lost(&mut self.block[..self.length]);
         }
-        false
+        true
     }
 }
 

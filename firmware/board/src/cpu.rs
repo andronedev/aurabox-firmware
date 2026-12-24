@@ -115,7 +115,7 @@ const UART_LINE: u32 = 1 << 2;
 const NORMAL_VECTOR: *mut u32 = 0x80_0018 as *mut u32;
 const FAST_VECTOR: *mut u32 = 0x80_001C as *mut u32;
 
-const STACK: usize = 1024;
+const STACK: usize = 480;
 
 global_asm!(
     ".section .text.interrupts, \"ax\"",
@@ -143,7 +143,7 @@ global_asm!(
     "mov sp, r1",
     "msr cpsr_c, r2",
     "bx lr",
-    ".section .bss.interrupts, \"aw\", %nobits",
+    ".section .stacks, \"aw\", %nobits",
     ".balign 8",
     ".space {stack}",
     "normal_stack:",

@@ -50,16 +50,19 @@ pub enum Note {
     BytesSkipped,
     AnswersWithMainPower,
     AnswersWithoutMainPower,
+    /// In bytes, never used.
+    StackLeft,
     Ended,
 }
 
-const MOST: usize = 1_000;
+const MOST: usize = 440;
 const MAGIC: u32 = u32::from_le_bytes(*b"LOG1");
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Entry {
-    ms: u32,
-    note: u32,
+    /// Hundredths of a second, and the note in the low byte.
+    moment: u32,
     value: u32,
 }
 
@@ -73,7 +76,7 @@ struct Log {
 
 #[unsafe(link_section = ".log")]
 static LOG: Global<Log> =
-    Global::new(Log { magic: 0, count: 0, entries: [const { Entry { ms: 0, note: 0, value: 0 } }; MOST] });
+    Global::new(Log { magic: 0, count: 0, entries: [Entry { moment: 0, value: 0 }; MOST] });
 
 /// Forgets the last run.
 pub fn start() {
@@ -86,7 +89,7 @@ pub fn start() {
 pub fn note(note: Note, value: u32) {
     LOG.with(|log| {
         if let Some(entry) = log.entries.get_mut(log.count as usize) {
-            *entry = Entry { ms: time::now(), note: note as u32, value };
+            *entry = Entry { moment: time::now() / 10 << 8 | note as u32, value };
         }
         log.count += 1;
     });

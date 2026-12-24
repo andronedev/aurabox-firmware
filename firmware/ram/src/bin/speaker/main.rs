@@ -114,7 +114,7 @@ impl Speaker {
 
 static HOST: Global<Host> = Global::new(Host::new(Settings {
     name: "AuraBox",
-    endpoints: &[avdtp::SBC],
+    endpoints: &[avdtp::AAC, avdtp::SBC],
     delay: player::DELAY,
 }));
 static SPEAKER: Global<Speaker> = Global::new(Speaker {
@@ -208,21 +208,30 @@ fn start_radio(
     }
 }
 
-fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32) {
+/// Writes the counters that have changed since `last`.
+fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32, last: &mut [u32; 11]) {
     let counters = speaker.player.counters();
     let (_, blocks) = output.counters();
     let (lost, skipped) = radio.faults();
-    note(Note::Battery, inputs::battery_mv());
-    note(Note::Temperature, inputs::thermistor_mv());
-    note(Note::Plugged, inputs::plugged_in().into());
-    note(Note::Idle, idle);
-    note(Note::Packets, counters.packets);
-    note(Note::Missing, counters.missing);
-    note(Note::Damaged, counters.damaged);
-    note(Note::Gaps, counters.gaps);
-    note(Note::BlocksMissing, blocks);
-    note(Note::BytesLost, lost);
-    note(Note::BytesSkipped, skipped);
+    let now = [
+        (Note::Battery, inputs::battery_mv()),
+        (Note::Temperature, inputs::thermistor_mv()),
+        (Note::Plugged, inputs::plugged_in().into()),
+        (Note::Idle, idle),
+        (Note::Packets, counters.packets),
+        (Note::Missing, counters.missing),
+        (Note::Damaged, counters.damaged),
+        (Note::Gaps, counters.gaps),
+        (Note::BlocksMissing, blocks),
+        (Note::BytesLost, lost),
+        (Note::BytesSkipped, skipped),
+    ];
+    for ((name, value), last) in now.into_iter().zip(last) {
+        if value != *last {
+            *last = value;
+            note(name, value);
+        }
+    }
 }
 
 fn act(action: Action, host: &mut Host, speaker: &mut Speaker) {
@@ -257,7 +266,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, packet: &mut [
     let (mut buttons_due, mut picture_due, mut measure_due, mut counters_due) = (now, now, now, now);
     let (mut last_held, mut end_since) = (0, None);
     let mut power = Power::On;
-    let mut idle = 0;
+    let (mut idle, mut written) = (0, [0; 11]);
     loop {
         let now = time::now();
         let mut is_busy = false;
@@ -326,7 +335,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, packet: &mut [
             screen.show(speaker.product.picture(&levels));
         }
         if is_due(now, &mut counters_due, COUNTERS_PERIOD) {
-            write_counters(speaker, &output, radio, idle);
+            write_counters(speaker, &output, radio, idle, &mut written);
             idle = 0;
         }
         if !is_busy {
@@ -336,7 +345,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, packet: &mut [
         }
     }
 
-    write_counters(speaker, &output, radio, idle);
+    write_counters(speaker, &output, radio, idle, &mut written);
     saved::store(speaker.product.phones());
     screen.show(None);
     output.close();
@@ -348,7 +357,9 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, packet: &mut [
     radio.stop();
 }
 
-// Clears the memory that has to start at zero, then goes on.
+const PAINT: u32 = 0x5AC3_A53C;
+
+// Clears the memory that has to start at zero, paints the rest up to the stack, then goes on.
 global_asm!(
     ".section .text.entry, \"ax\"",
     ".arm",
@@ -362,12 +373,28 @@ global_asm!(
     "1: cmp r0, r1",
     "strlo r2, [r0], #4",
     "blo 1b",
+    "ldr r2, ={paint}",
+    "2: cmp r0, sp",
+    "strlo r2, [r0], #4",
+    "blo 2b",
     "bl {main}",
     "add sp, sp, #4",
     "pop {{r4-r11, pc}}",
     ".ltorg",
     main = sym main,
+    paint = const PAINT,
 );
+
+/// Bytes under the stack that nothing ever used.
+fn stack_left() -> u32 {
+    unsafe extern "C" {
+        #[link_name = "bss_end"]
+        static START: u32;
+    }
+    let start = &raw const START;
+    // SAFETY: from the end of the program's memory to the stack, which ends the search at the latest.
+    4 * (0..).take_while(|&i| unsafe { start.add(i).read_volatile() } == PAINT).count() as u32
+}
 
 extern "C" fn main() {
     let registers = cpu::Registers::save();
@@ -388,6 +415,7 @@ extern "C" fn main() {
     // SAFETY: the entry point, which runs once.
     let (host, speaker, radio, packet) = unsafe { (HOST.take(), SPEAKER.take(), RADIO.take(), PACKET_TO_SEND.take()) };
     run(host, speaker, radio, packet, &mut screen);
+    note(Note::StackLeft, stack_left());
     note(Note::Ended, 0);
 
     interrupts.stop();

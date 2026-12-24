@@ -8,9 +8,6 @@ use crate::{Event, host::Send};
 pub enum Codec {
     Sbc,
     Aac,
-    AptX,
-    AptXHd,
-    Ldac,
 }
 
 /// A format the box offers. `information` is what A2DP calls the codec specific
@@ -39,6 +36,8 @@ pub struct Format {
 pub struct Media<'a> {
     pub sequence: u16,
     pub timestamp: u32,
+    /// The marker of RTP: on the last packet of a frame cut in several.
+    pub is_last: bool,
     /// Starts with the header of the codec, if it has one.
     pub payload: &'a [u8],
 }
@@ -258,7 +257,7 @@ impl Sink {
 
     fn configure(&mut self, endpoint: &Endpoint, wanted: &Configuration<'_>) -> Option<Format> {
         let (own_kind, _) = kind(endpoint.codec);
-        let chosen = wanted.codec.strip_prefix(&[AUDIO << 4][..])?.strip_prefix(own_kind)?;
+        let chosen = wanted.codec.strip_prefix(&[AUDIO << 4][..])?.strip_prefix(&[own_kind][..])?;
         let format = read_format(endpoint, chosen)?;
         self.information.get_mut(..chosen.len())?.copy_from_slice(chosen);
         self.information_length = chosen.len();
@@ -297,22 +296,18 @@ impl<'a> Configuration<'a> {
     }
 }
 
-/// The codec type of A2DP, with vendor and codec identifiers for those outside of
-/// the standard, and the length of what follows.
-fn kind(codec: Codec) -> (&'static [u8], usize) {
+/// The codec type of A2DP and the length of what follows.
+fn kind(codec: Codec) -> (u8, usize) {
     match codec {
-        Codec::Sbc => (&[0x00], 4),
-        Codec::Aac => (&[0x02], 6),
-        Codec::AptX => (&[0xFF, 0x4F, 0, 0, 0, 0x01, 0], 1),
-        Codec::AptXHd => (&[0xFF, 0xD7, 0, 0, 0, 0x24, 0], 5),
-        Codec::Ldac => (&[0xFF, 0x2D, 0x01, 0, 0, 0xAA, 0], 2),
+        Codec::Sbc => (0x00, 4),
+        Codec::Aac => (0x02, 6),
     }
 }
 
 fn write_codec(reply: &mut Reply, codec: Codec, information: &[u8]) {
     let (kind, _) = kind(codec);
-    reply.u8(category::MEDIA_CODEC).u8((1 + kind.len() + information.len()) as u8);
-    reply.u8(AUDIO << 4).bytes(kind).bytes(information);
+    reply.u8(category::MEDIA_CODEC).u8(2 + information.len() as u8);
+    reply.u8(AUDIO << 4).u8(kind).bytes(information);
 }
 
 /// The value of the only bit set in `chosen`, if the box offers it. `values` starts
@@ -355,14 +350,6 @@ fn read_format(endpoint: &Endpoint, chosen: &[u8]) -> Option<Format> {
                 choice(part(chosen, 2, 2, 3), part(offered, 2, 2, 3), &[1, 2])?,
             )
         }
-        Codec::AptX | Codec::AptXHd => (
-            choice(part(chosen, 0, 4, 0xF), part(offered, 0, 4, 0xF), &[16_000, 32_000, 44_100, 48_000])?,
-            choice(part(chosen, 0, 0, 0xF), part(offered, 0, 0, 0xF), &[2, 2, 2, 1])?,
-        ),
-        Codec::Ldac => (
-            choice(part(chosen, 0, 0, 0x3F), part(offered, 0, 0, 0x3F), &[44_100, 48_000, 88_200, 96_000, 176_400, 192_000])?,
-            choice(part(chosen, 1, 0, 7), part(offered, 1, 0, 7), &[1, 2, 2])?,
-        ),
     };
     Some(Format { codec: endpoint.codec, sample_rate, channels })
 }
@@ -374,7 +361,7 @@ pub fn media(packet: &[u8]) -> Option<Media<'_>> {
     if flags >> 6 != 2 {
         return None;
     }
-    reader.u8()?;
+    let is_last = reader.u8()? & 0x80 != 0;
     let sequence = reader.be16()?;
     let timestamp = reader.be32()?;
     reader.take(4 + 4 * usize::from(flags & 0xF))?;
@@ -388,5 +375,5 @@ pub fn media(packet: &[u8]) -> Option<Media<'_>> {
         let padding = usize::from(*payload.last()?);
         payload = payload.get(..payload.len().checked_sub(padding)?)?;
     }
-    Some(Media { sequence, timestamp, payload })
+    Some(Media { sequence, timestamp, is_last, payload })
 }

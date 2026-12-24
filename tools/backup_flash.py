@@ -22,6 +22,8 @@ RUN_TIME = 1.0  # a command sent while the program runs is lost: the ROM clears 
 
 
 class Loader(Box):
+    room = CODE, CODE_END
+
     def _status(self, timeout):
         csw = bytes(self.dev.read(self.ep_in, 13, timeout))
         if csw[:4] != b"USBS" or csw[4:8] != struct.pack("<I", self.tag) or csw[12]:
@@ -33,14 +35,15 @@ class Loader(Box):
 
     def load(self, addr, data):
         data += b"\0" * (-len(data) % 64)
-        if not (CODE <= addr and addr + len(data) <= CODE_END):
+        start, end = self.room
+        if not (start <= addr and addr + len(data) <= end):
             raise RuntimeError("refusing to write outside the program's RAM")
         self._send(b"\xf1\x3f\0\0\0" + struct.pack("<II", addr, len(data)) + b"\0\0\0", len(data))
         self.dev.write(self.ep_out, data, 3000)
         self._status(3000)
 
-    def run(self):
-        self._send(b"\xf1\x9f\0\0\0" + struct.pack("<I", CODE) + b"\0" * 7, 0)
+    def run(self, addr=CODE):
+        self._send(b"\xf1\x9f\0\0\0" + struct.pack("<I", addr) + b"\0" * 7, 0)
         self._status(3000)
 
 
@@ -72,12 +75,12 @@ def read_block(box, addr, n=BLOCK):
     return data, struct.pack("<I", ident)[:3]
 
 
-def prepare(box, program):
+def prepare(box, program, addr=CODE):
     if box.read_cmd(IDENTIFY, 13) != b"ANYKA DESIGNE":
         raise RuntimeError("not the expected chip")
     for o in range(0, len(program), CHUNK):
-        box.load(CODE + o, program[o : o + CHUNK])
-    if b"".join(box.memory(CODE + o, CHUNK) for o in range(0, len(program), CHUNK))[: len(program)] != program:
+        box.load(addr + o, program[o : o + CHUNK])
+    if b"".join(box.memory(addr + o, CHUNK) for o in range(0, len(program), CHUNK))[: len(program)] != program:
         raise RuntimeError("the RAM program did not arrive intact")
     for o in range(0, 0x10000, CHUNK):  # pushes the program out of the data cache
         box.memory(0x800000 + o, CHUNK)

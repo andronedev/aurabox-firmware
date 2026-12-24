@@ -14,6 +14,8 @@ from unicorn.arm_const import *
 PER_US = 60  # instructions in a microsecond: 120 MHz, two cycles each
 SLICE = 1200
 RETURN = 0x100
+STACK = 0x826C00  # about where the boot ROM's stack is when it calls a program
+DIRT = bytes(range(1, 256)) * 612
 WAIT = 0xEE070F90
 
 GATES, CLOCKS, DIVIDER, SUPPLY = 0x40000C, 0x400008, 0x400010, 0x40008C
@@ -92,7 +94,7 @@ class Chip:
         self.empty_word = empty_word
         # The converter: samples that reached the speaker, and when.
         self.level, self.next_block, self.play_place, self.heard, self.dry = 0, None, 0, [], 0
-        self.idle = 0.0
+        self.idle, self.deepest = 0.0, STACK
         mu = self.mu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         mu.ctl_set_cpu_model(UC_CPU_ARM_926)
         mu.mem_map(0, 0x8000)
@@ -101,7 +103,7 @@ class Chip:
         for vector, target in ((0x18, 0x800018), (0x1C, 0x80001C)):  # as in the ROM
             mu.mem_write(vector, struct.pack("<I", 0xE59FF070))
             mu.mem_write(vector + 0x78, struct.pack("<I", target))
-        mu.mem_write(0x804000, bytes(range(256)) * 0x210)  # memory is never clean
+        mu.mem_write(0x800020, DIRT)  # memory is never clean
         mu.mem_write(address, program)
         mu.hook_add(UC_HOOK_MEM_READ, self.on_read, begin=0x400000, end=0x4FFFFF)
         mu.hook_add(UC_HOOK_MEM_WRITE, self.on_write, begin=0x400000, end=0x4FFFFF)
@@ -109,7 +111,7 @@ class Chip:
         mu.hook_add(UC_HOOK_MEM_WRITE, self.on_sound_write, begin=SOUND_BUFFER, end=SOUND_BUFFER + 511)
         mu.hook_add(UC_HOOK_MEM_INVALID, self.on_invalid)
         mu.reg_write(UC_ARM_REG_CPSR, 0xD3)
-        mu.reg_write(UC_ARM_REG_SP, 0x826C00)
+        mu.reg_write(UC_ARM_REG_SP, STACK)
         mu.reg_write(UC_ARM_REG_LR, RETURN)
         self.pc = entry
 
@@ -223,7 +225,9 @@ class Chip:
                 self.wrong(f"stopped: {e}")
                 self.finished = True
                 return
-            thumb = self.mu.reg_read(UC_ARM_REG_CPSR) >> 5 & 1
+            cpsr = self.mu.reg_read(UC_ARM_REG_CPSR)
+            if cpsr & 0x1F == 0x13: self.deepest = min(self.deepest, self.mu.reg_read(UC_ARM_REG_SP))
+            thumb = cpsr >> 5 & 1
             pc = self.mu.reg_read(UC_ARM_REG_PC)
             self.pc = pc | thumb
             if pc == RETURN: self.finished = True; return

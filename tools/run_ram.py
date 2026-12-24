@@ -1,27 +1,27 @@
-"""Run a program from the Aurabox's RAM: run_ram.py [screen | inputs]
+"""Run a program from the Aurabox's RAM: run_ram.py [screen | inputs | speaker | log]
 
 Nothing is written to the flash: switching the box off brings the original
-firmware back. The box answers again once the program returns.
+firmware back. The box answers again once the program returns. `log` shows what
+`speaker` left in the RAM, when the USB link was lost before the end.
 """
-import errno, struct, sys, time
-from pathlib import Path
+import errno, os, struct, sys, time
 
 import usb.core
 import usb.util
 
+import speaker_log
 from backup_flash import Loader, prepare
-from read_boot import IDENTIFY, connect
+from read_boot import IDENTIFY, OUT, connect, give_to_user
 
-BUILT = Path(__file__).parent.parent / "firmware/target"
+BUILT = OUT.parent / "firmware/target"
 REPORT = 0x80FF00
 LATE = 40
+SPEAKER, SPEAKER_END = 0x804040, 0x825700
+# The phones the box knows, with their keys: never in git.
+PHONES = OUT / "phones.bin"
 
 
-def run(box, program, seconds):
-    prepare(box, program)
-    print(f"running for about {seconds} s, watch the screen", flush=True)
-    box.run()
-    time.sleep(seconds)  # the box cannot answer before the program returns: leave its USB port alone
+def wait_for_answer(box):
     deadline = time.time() + LATE
     while time.time() < deadline:
         try:
@@ -37,6 +37,14 @@ def run(box, program, seconds):
             box.dev.clear_halt(box.ep_in)
         time.sleep(1)
     raise RuntimeError("the program did not return; switch the box off and on")
+
+
+def run(box, program, seconds):
+    prepare(box, program)
+    print(f"running for about {seconds} s, watch the screen", flush=True)
+    box.run()
+    time.sleep(seconds)  # the box cannot answer before the program returns: leave its USB port alone
+    wait_for_answer(box)
 
 
 BUTTONS = {20: "power", 16: "play", 0: "minus", 15: "plus", 2: "light"}
@@ -55,18 +63,55 @@ def show_inputs(report):
 PROGRAMS = {"screen": (24, None), "inputs": (43, show_inputs)}
 
 
+def keep(path, data):
+    """For the user only."""
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as file:
+        file.write(data)
+    give_to_user(path)
+
+
+def run_speaker(box, program, wait=input):
+    box.room = speaker_log.SAVED, SPEAKER_END
+    phones = PHONES.read_bytes() if PHONES.exists() else b""
+    box.load(speaker_log.SAVED, phones.ljust(speaker_log.SAVED_SIZE, b"\0"))
+    prepare(box, program, SPEAKER)
+    box.run(SPEAKER)
+    print("the speaker runs. To end: hold minus and plus together until the screen goes dark.", flush=True)
+    wait("then press Enter here ")
+    wait_for_answer(box)
+
+
+def read_speaker(box):
+    data = box.memory(speaker_log.LOG, speaker_log.LOG_SIZE)
+    path = OUT / time.strftime("speaker-%Y%m%d-%H%M%S.bin")
+    keep(path, data)
+    entries = speaker_log.read_log(data)
+    print(speaker_log.show(entries))
+    print(f"log kept in {path}")
+    if entries[-1][1] != "Ended":
+        raise RuntimeError("the program stopped before its end")
+    phones = box.memory(speaker_log.SAVED, speaker_log.SAVED_SIZE)
+    if phones[:4] == b"AUR1":
+        keep(PHONES, phones)
+
+
 def main():
     name = sys.argv[1] if len(sys.argv) > 1 else "screen"
-    if name not in PROGRAMS:
-        sys.exit(f"unknown program {name}: choose from {', '.join(PROGRAMS)}")
-    seconds, show = PROGRAMS[name]
-    program = (BUILT / f"{name}.bin").read_bytes()
+    if name not in (*PROGRAMS, "speaker", "log"):
+        sys.exit(f"unknown program {name}: choose from {', '.join(PROGRAMS)}, speaker, log")
+    program = b"" if name == "log" else (BUILT / f"{name}.bin").read_bytes()
     dev = connect()
     try:
         box = Loader(dev, 0x03, 0x82)
-        run(box, program, seconds)
-        if show:
-            show(box.memory(REPORT, 256))
+        if name in PROGRAMS:
+            seconds, show = PROGRAMS[name]
+            run(box, program, seconds)
+            if show:
+                show(box.memory(REPORT, 256))
+        else:
+            if name == "speaker":
+                run_speaker(box, program)
+            read_speaker(box)
     except (RuntimeError, usb.core.USBError) as e:
         sys.exit(f"stopped: {e}")
     finally:

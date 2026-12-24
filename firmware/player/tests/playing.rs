@@ -1,7 +1,7 @@
 //! A phone whose clock is slightly wrong plays for a while.
 
 use bluetooth::avdtp::{Codec, Format, Media};
-use player::Player;
+use player::{Counters, Player};
 
 const FORMAT: Format = Format { codec: Codec::Sbc, sample_rate: 44_100, channels: 2 };
 const OUTPUT_RATE: u32 = 44_118;
@@ -33,7 +33,7 @@ impl Phone {
     }
 
     fn send(&mut self, player: &mut Player) {
-        player.receive(&Media { sequence: self.sequence, timestamp: 0, payload: &self.payload });
+        player.receive(&Media { sequence: self.sequence, timestamp: 0, is_last: true, payload: &self.payload });
         self.sequence = self.sequence.wrapping_add(1);
     }
 }
@@ -88,8 +88,8 @@ fn lost_and_damaged_packets_are_counted_and_survived() {
         }
         phone.send(&mut player);
     }
-    player.receive(&Media { sequence: phone.sequence, timestamp: 0, payload: &[] });
-    player.receive(&Media { sequence: phone.sequence, timestamp: 0, payload: &[2, 0x9C, 0xB1, 9, 9, 9] });
+    player.receive(&Media { sequence: phone.sequence, timestamp: 0, is_last: true, payload: &[] });
+    player.receive(&Media { sequence: phone.sequence, timestamp: 0, is_last: true, payload: &[2, 0x9C, 0xB1, 9, 9, 9] });
     let counters = player.counters();
     assert_eq!((counters.missing, counters.damaged), (6, 1));
     let mut out = [0; 256];
@@ -109,4 +109,65 @@ fn a_phone_that_floods_does_not_break_the_line() {
     assert!(player.pull(&mut [0; 256]));
     player.stop();
     assert!(!player.pull(&mut [0; 256]));
+}
+
+/// The packets of a LOAS stream, as A2DP carries them.
+fn aac_packets() -> Vec<&'static [u8]> {
+    let mut stream = &include_bytes!("../../audio/tests/data/music.latm")[..];
+    let mut packets = Vec::new();
+    while let [_, high, low, rest @ ..] = stream {
+        let (packet, next) = rest.split_at((usize::from(*high) & 0x1F) << 8 | usize::from(*low));
+        packets.push(packet);
+        stream = next;
+    }
+    packets
+}
+
+const AAC: Format = Format { codec: Codec::Aac, sample_rate: 44_100, channels: 2 };
+
+/// Plays 60 frames; a frame may be cut in pieces, and pieces may be lost.
+fn play_aac(piece: usize, is_lost: impl Fn(u16) -> bool) -> (Player, Vec<i16>) {
+    let mut player = Player::new();
+    player.set_volume(100);
+    player.start(AAC, OUTPUT_RATE);
+    let (mut heard, mut sequence) = (Vec::new(), 0);
+    // The first frame carries the configuration.
+    for (time, packet) in aac_packets().iter().cycle().take(60).enumerate() {
+        let mut pieces = packet.chunks(piece).peekable();
+        while let Some(payload) = pieces.next() {
+            let media = Media { sequence, timestamp: time as u32, is_last: pieces.peek().is_none(), payload };
+            if !is_lost(sequence) {
+                player.receive(&media);
+            }
+            sequence += 1;
+        }
+        let mut out = [0; 1_024];
+        player.pull(&mut out);
+        heard.extend(out);
+    }
+    (player, heard)
+}
+
+#[test]
+fn aac_plays_whole_or_in_pieces() {
+    let (player, whole) = play_aac(usize::MAX, |_| false);
+    assert_eq!(player.counters(), Counters { packets: 60, ..Counters::default() });
+    assert!(whole.iter().any(|&sample| sample > 1_000));
+    let (player, cut) = play_aac(300, |_| false);
+    assert_eq!((player.counters().damaged, player.counters().missing), (0, 0));
+    assert!(cut == whole);
+}
+
+#[test]
+fn a_lost_packet_is_hidden() {
+    let (_, whole) = play_aac(usize::MAX, |_| false);
+    let (player, holed) = play_aac(usize::MAX, |sequence| sequence == 30);
+    let counters = player.counters();
+    assert_eq!((counters.missing, counters.damaged, counters.gaps), (1, 0, 0));
+    let step = |sound: &[i16]| sound.windows(2).map(|pair| pair[0].abs_diff(pair[1])).max().unwrap();
+    assert!(step(&holed) <= step(&whole) * 5 / 4, "no click: {} {}", step(&holed), step(&whole));
+    // Time went on: a while later the music is the same again.
+    let end = whole.len() - 8 * 1_024;
+    let apart = whole[end..].iter().zip(&holed[end..]).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(apart < 300, "{apart}");
 }

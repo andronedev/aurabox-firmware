@@ -55,7 +55,10 @@ pub enum Speed {
     Fast = 0x40,
 }
 
+// Outside of the program's memory, which has no room to spare: `open` prepares them.
+#[unsafe(link_section = ".lines")]
 static RECEIVED: Ring<u8, 8192> = Ring::new(0);
+#[unsafe(link_section = ".lines")]
 static TO_SEND: Ring<u8, 2048> = Ring::new(0);
 static IS_OPEN: Shared<bool> = Shared::new(false);
 static LAST_WORD: Shared<usize> = Shared::new(0);
@@ -102,6 +105,7 @@ pub fn open(speed: Speed) {
     clear(RECEPTION, 0x20);
     LAST_WORD.set(reception().1.word);
     RECEIVED.clear();
+    TO_SEND.clear();
     IS_OPEN.set(true);
     cpu::listen_to_uart(true);
 }

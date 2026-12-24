@@ -8,18 +8,12 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Everything has to fit in 128 KB of RAM; only sound and pins need speed.
+# Everything has to fit in 128 KB of RAM: small comes before fast.
 [profile.release]
 panic = "abort"
 opt-level = "s"
 lto = true
 codegen-units = 1
-[profile.release.package.audio]
-opt-level = 3
-[profile.release.package.player]
-opt-level = 3
-[profile.release.package.display]
-opt-level = 3
 
 # The tests play minutes of music.
 [profile.test]
