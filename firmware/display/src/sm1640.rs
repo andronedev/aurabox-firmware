@@ -48,6 +48,14 @@ impl<L: Lines> Sm1640<L> {
         self.0.stop();
     }
 
+    /// Rewrites a single grid, about eight times faster than a frame.
+    pub fn show_grid(&mut self, grid: u8, bytes: [u8; CHIPS]) {
+        self.0.start();
+        self.0.send([ADDRESS_0 | grid; CHIPS]);
+        self.0.send(bytes);
+        self.0.stop();
+    }
+
     pub fn on(&mut self, brightness: Brightness) {
         self.command(DISPLAY_ON | brightness.0);
     }

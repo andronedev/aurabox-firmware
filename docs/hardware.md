@@ -48,8 +48,26 @@ Chip 2 has its clock and its data in different GPIO banks, so they cannot change
 
 ### Speed
 
-Second line driver, on the box on 2026-12-24: 513 frames per second, and the orange heart still flickers while the red one, sent once, is stable. The bit loop now stays in registers (6 pin writes per bit). Whether this is enough has to be measured on the box.
+Measured on the box on 2026-12-24. The red heart, sent once, is steady; the orange one still flickers.
+
+| Driver and clock | Pin writes per ms | Frames per second |
+|---|---|---|
+| Second driver, USB boot clock | not measured | 513 |
+| Third driver (6 writes per bit), USB boot clock | 2,240 | 1,596 |
+| Same, processor in fast mode | 2,368 | 1,833 |
+
+- A pin write takes about 430 ns and the processor hardly changes it: the bus of the pins is the limit. The next test uses 5 writes per bit and the original application's clock.
+- At 1,833 frames per second a slot sees about one frame: the heart was orange in places and red in others. So the picture does follow frames sent between two scans.
 
 ### Processor clock
 
-`0x400004`: bits 5:0 = N, PLL = 4N + 180 MHz; bits 20:17 = A; bit 15 = fast mode. With bit 15 at 0 the processor runs at the slower peripheral clock, with 1 at PLL / (A + 1). Read from the original application, which flips that bit alone in `0x8293D4` and computes the speeds in `0x80488C` and `0x8B6962`. `ram-demo` uses it for its second scene, refuses anything above 200 MHz, and puts the bit back at the end. Not tried on the box yet.
+`0x400004`, `0x0802000F` in USB boot (read on the box):
+
+| Bits | Meaning |
+|---|---|
+| 5:0 | N: PLL = 4N + 180 MHz (240 in USB boot) |
+| 12 | starts a PLL change, reads 0 once done |
+| 15 | fast mode: processor at PLL / (A + 1), 120 MHz in USB boot. Works on the box |
+| 20:17 | A (1 in USB boot). Without fast mode the processor gets half of PLL / (A + 1), 60 MHz in USB boot |
+
+The original application starts with `0x8B6980(228 MHz)`: N = 12, A = 0, so 114 MHz without fast mode. `ram-demo` does the same and puts the USB boot value back at the end. Not tried on the box yet.

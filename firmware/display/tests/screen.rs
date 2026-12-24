@@ -21,9 +21,9 @@ impl Lines for &mut Chips {
         let message = std::mem::take(&mut self.message);
         match message[0] {
             [0x40, 0x40, 0x40] => assert_eq!(message.len(), 1),
-            [0xC0, 0xC0, 0xC0] => {
-                assert_eq!(message.len(), 1 + GRIDS);
-                for (grid, bytes) in message[1..].iter().enumerate() {
+            [first, second, third] if first & 0xC0 == 0xC0 => {
+                assert!(first == second && second == third);
+                for (grid, bytes) in (usize::from(first & 0x0F)..).zip(&message[1..]) {
                     for (memory, byte) in self.memory.iter_mut().zip(bytes) {
                         memory[grid] = *byte;
                     }
@@ -52,6 +52,20 @@ fn every_pixel_reaches_its_led_and_no_other() {
                 let on = (x, y) == (tx, ty);
                 assert_eq!(lit(&chips.memory, x, y), [on, false, on], "pixel {x},{y} for {tx},{ty}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_grid_changes_alone() {
+    let canvas = Canvas::from_fn(|_, _| Rgb::RED);
+    let mut chips = Chips::default();
+    let mut screen = Sm1640::new(&mut chips);
+    screen.show(&canvas.frames()[0]);
+    screen.show_grid(1, [0xFF; CHIPS]);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            assert_eq!(lit(&chips.memory, x, y), [true, y % 4 == 0 && x > 1, false], "pixel {x},{y}");
         }
     }
 }

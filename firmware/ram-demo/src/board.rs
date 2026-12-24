@@ -18,11 +18,10 @@ struct Bank {
 
 const BANKS: [Bank; 2] = [Bank { input: 0x40_007C, output: 0x40_0080 }, Bank { input: 0x40_0084, output: 0x40_0088 }];
 
-/// Bits 5:0 = N, for a PLL at 4N + 180 MHz; bits 20:17 = A; bit 15 = fast mode.
+/// Bits 5:0 = N, for a PLL at 4N + 180 MHz; bits 20:17 and 30:27 = dividers less
+/// one; bit 12 starts a change and reads 0 once it is done.
 const CLOCK: usize = 0x40_0004;
-const FAST_MODE: u32 = 1 << 15;
-/// The highest speed in the chip's documentation.
-const MAX_CPU_MHZ: u32 = 200;
+const CLOCK_CHANGE: u32 = 1 << 12;
 
 /// Clock pins of chips 0, 1 and 2, then their data pins: 6, 49, 38 and 50, 48, 1.
 const CLOCK_A: u32 = 1 << 6;
@@ -81,18 +80,16 @@ pub fn clock_register() -> u32 {
     unsafe { read_volatile(CLOCK as *const u32) }
 }
 
-/// Runs the processor at PLL / (A + 1) instead of the slower peripheral clock, as
-/// the original application does (`0x8293D4`). The PLL does not change, so USB and
-/// the timer keep their speed. Does nothing beyond the chip's limit.
-pub fn set_fast_mode(on: bool) {
-    let clock = clock_register();
-    let pll = 4 * (clock & 0x3F) + 180;
-    let divider = (clock >> 17 & 0xF) + 1;
-    if on && pll <= MAX_CPU_MHZ * divider {
-        modify(CLOCK, 0, FAST_MODE);
-    } else {
-        modify(CLOCK, FAST_MODE, 0);
-    }
+/// The setting the original application starts with (`0x8B6980`): PLL at 228 MHz,
+/// processor and pins at 114 MHz. USB boot leaves them at 60 MHz.
+pub fn application_clock(usb_boot: u32) -> u32 {
+    usb_boot & !(0x3F | 0xF << 17 | 0xF << 27) | 12 | 1 << 27
+}
+
+pub fn set_clock(clock: u32) {
+    // SAFETY: the clock register, given its own value at start or the original application's.
+    unsafe { write_volatile(CLOCK as *mut u32, clock | CLOCK_CHANGE) }
+    while clock_register() & CLOCK_CHANGE != 0 {}
 }
 
 /// How many times a pin register can be written in a millisecond.
@@ -154,10 +151,10 @@ pub fn set_instruction_cache(on: bool) {
 
 /// The lines of the LED drivers.
 ///
-/// Data in RAM is not cached here, so the bit loop has to stay in registers:
-/// it decides how many frames fit in one slot of the chips' scan.
+/// A pin write takes 430 ns at the USB boot clock whatever the processor does, so
+/// the number of writes per bit decides how many frames are sent in a second.
 pub struct Leds {
-    /// Turns of `spin` that hold a level for the 400 ns the chips ask for.
+    /// Turns of `spin` that complete two pin writes to the 400 ns the chips ask for.
     hold: u32,
     /// The other pins of each bank, kept as they were when the message started.
     others_a: u32,
@@ -177,7 +174,7 @@ fn write_b(pins: u32) {
 }
 
 impl Leds {
-    pub fn claim(spins_per_ms: u32) -> Self {
+    pub fn claim(spins_per_ms: u32, pin_writes_per_ms: u32) -> Self {
         // Pins 48-50, 1 and 6, then 38, as plain GPIO.
         modify(PINMUX_A, 0b111 << 5 | 0b11 << 17 | 0b11 << 19, 0);
         modify(PINMUX_B, 0b111 << 19, 0);
@@ -185,7 +182,8 @@ impl Leds {
             modify(bank.output, 0, pins);
             modify(bank.input, pins, 0);
         }
-        Self { hold: spins_per_ms.div_ceil(2_500), others_a: 0, others_b: 0 }
+        let missing_ns = 400_u32.saturating_sub(2_000_000 / pin_writes_per_ms);
+        Self { hold: (spins_per_ms * missing_ns).div_ceil(1_000_000), others_a: 0, others_b: 0 }
     }
 }
 
@@ -202,23 +200,24 @@ impl Lines for Leds {
         write_b(self.others_b);
     }
 
+    /// Starts and ends with the clocks low. Chips 0 and 2 have their clock and their
+    /// data in different banks: data only changes once every clock has fallen.
     #[inline(always)]
     fn send(&mut self, bytes: [u8; CHIPS]) {
         let (others_a, others_b, hold) = (self.others_a, self.others_b, self.hold);
         let mut bits = u32::from(bytes[0]) | u32::from(bytes[1]) << 8 | u32::from(bytes[2]) << 16;
+        let mut a = others_a | (bits >> 16 & 1) << DATA_2_A;
+        write_a(a);
         for _ in 0..8 {
-            // The clocks are low here. Chip 2 has its clock in bank B and its data in
-            // bank A, so A may only change once the clocks of B have fallen.
-            let a = others_a | (bits >> 16 & 1) << DATA_2_A;
-            write_a(a);
             let b = others_b | (bits & 1) << DATA_0_B | (bits >> 8 & 1) << DATA_1_B;
             write_b(b);
-            spin(hold / 2);
-            write_a(a | CLOCK_A);
+            spin(hold);
             write_b(b | CLOCK_B);
-            bits >>= 1;
+            write_a(a | CLOCK_A);
             spin(hold);
             write_b(b);
+            bits >>= 1;
+            a = others_a | (bits >> 16 & 1) << DATA_2_A;
             write_a(a);
         }
     }
