@@ -2,14 +2,20 @@
 
 Needs unicorn and bumble. Usage: speaker.py [part of a test name]
 """
-import asyncio, os, random, struct, sys, time
+import asyncio, logging, math, os, random, subprocess, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "tools"))
-from bumble import hci
+from bumble import a2dp, avdtp, core, hci, l2cap, rfcomm
+from bumble.device import Device
+from bumble.host import Host
+from bumble.link import LocalLink
+from bumble.pairing import PairingConfig, PairingDelegate
+from bumble.transport.common import AsyncPipeSink
 
 import speaker_log
-from chip import Chip, draw
+from bluetooth import BOX, PHONE, Radio, Trust
+from chip import START, Chip
 
 ROOT = Path(__file__).parent.parent
 PROGRAM = ROOT / "firmware/target/speaker.bin"
@@ -75,21 +81,317 @@ class Realtek:
         self.is_patched = True
 
 
-def make_chip(**options):
-    return Chip(PROGRAM.read_bytes(), ENTRY, ENTRY, make_flash(), **options)
+def make_chip(saved=b"", **options):
+    chip = Chip(PROGRAM.read_bytes(), ENTRY, ENTRY, make_flash(), **options)
+    chip.mu.mem_write(speaker_log.SAVED, saved)
+    return chip
 
 
 def read_log(chip):
+    if chip.mu.mem_read(speaker_log.LOG, 4) != b"LOG1": return []  # not started yet
     return speaker_log.read_log(bytes(chip.mu.mem_read(speaker_log.LOG, speaker_log.LOG_SIZE)))
 
 
+class World:
+    """The box, a phone that trusts it, and the air between them."""
+
+    def __init__(self, **options):
+        self.chip = make_chip(**options)
+        self.realtek = Realtek(self.chip, lambda packet: self.radio.on_packet(packet))
+        self.link = LocalLink()
+        self.radio = Radio("box", link=self.link, public_address=BOX)
+        self.radio.host = self
+        self.phone_radio = Radio("phone", link=self.link, public_address=PHONE)
+        self.phone = Device(address=hci.Address(PHONE), host=Host(self.phone_radio, AsyncPipeSink(self.phone_radio)))
+        self.phone.classic_enabled, self.phone.le_enabled = True, False
+        self.phone.pairing_config_factory = lambda _: PairingConfig(delegate=Trust(PairingDelegate.DISPLAY_OUTPUT_AND_YES_NO_INPUT))
+        self.running = asyncio.create_task(self.run())
+
+    def on_packet(self, packet):
+        """What the simulated radio says to the box."""
+        self.chip.receive(bytes(packet))
+
+    async def run(self):
+        while not self.chip.finished and len(self.chip.errors) < 10:
+            self.chip.run(1_000)
+            await asyncio.sleep(0)
+
+    async def wait(self, ms):
+        """In the time of the box."""
+        end = self.chip.now + ms * 1000
+        while self.chip.now < end:
+            if self.running.done(): await self.running; raise AssertionError("the program stopped")
+            await asyncio.sleep(0)
+
+    def log(self):
+        return read_log(self.chip)
+
+    async def sees(self, name, value=None, ms=5_000, times=1):
+        for _ in range(ms // 20):
+            if sum(n == name and value in (None, v) for _, n, v in self.log()) >= times: return
+            await self.wait(20)
+        raise AssertionError(f"never saw {name} {value}:\n{speaker_log.show(self.log())}")
+
+    async def press(self, gpio, ms=80):
+        self.chip.held.add(gpio)
+        await self.wait(ms)
+        self.chip.held.discard(gpio)
+        await self.wait(80)
+
+    async def start(self):
+        await self.phone.power_on()
+        await self.phone.set_connectable(True)
+        await self.sees("HostReady")
+
+    async def connect(self):
+        connection = await self.phone.connect(hci.Address(BOX), transport=core.PhysicalTransport.BR_EDR)
+        await connection.authenticate()
+        await connection.encrypt()
+        await self.sees("Secured")
+        return connection
+
+    async def play(self, connection, frames, rate=44100):
+        """Streams SBC frames at the pace of the box's clock."""
+        protocol = await avdtp.Protocol.connect(connection, (1, 3))
+        await protocol.discover_remote_endpoints()
+        sink = protocol.find_remote_sink_by_codec(avdtp.AVDTP_AUDIO_MEDIA_TYPE, a2dp.CodecType.SBC)
+        sbc = a2dp.SbcMediaCodecInformation
+        frequency = {44100: sbc.SamplingFrequency.SF_44100, 48000: sbc.SamplingFrequency.SF_48000}[rate]
+        chosen = avdtp.MediaCodecCapabilities(
+            media_type=avdtp.AVDTP_AUDIO_MEDIA_TYPE, media_codec_type=a2dp.CodecType.SBC,
+            media_codec_information=sbc(
+                sampling_frequency=frequency, channel_mode=sbc.ChannelMode.JOINT_STEREO, block_length=sbc.BlockLength.BL_16,
+                subbands=sbc.Subbands.S_8, allocation_method=sbc.AllocationMethod.LOUDNESS,
+                minimum_bitpool_value=2, maximum_bitpool_value=53))
+        world, sent = self, 0
+
+        class Pump:
+            """Bumble's own pump follows the clock of the computer."""
+            task = None
+
+            async def start(self, channel):
+                self.task = asyncio.create_task(self.send(channel))
+
+            async def stop(self):
+                self.task.cancel()
+
+            async def send(self, channel):
+                nonlocal sent
+                begin, first = world.chip.now, sent
+                while sent * 5 < len(frames):
+                    group = frames[sent * 5:sent * 5 + 5]
+                    packet = avdtp.MediaPacket(2, 0, 0, 0, sent & 0xFFFF, sent * 640, 0, [], 96, bytes([len(group)]) + b"".join(group))
+                    channel.write(bytes(packet))
+                    sent += 1
+                    while world.chip.now < begin + (sent - first) * 640e6 / rate: await asyncio.sleep(0)
+
+        stream = await protocol.create_stream(protocol.add_source(chosen, Pump()), sink)
+        await stream.start()
+        return stream
+
+    def sound(self, since=0.0):
+        """What came out of the speaker: blocks played with the amplifier on."""
+        return [sample for t, rate, path, amplifier, block in self.chip.heard if t >= since and amplifier and path for sample in block]
+
+
+def encode(rate, seconds, *notes):
+    """SBC frames of pure notes."""
+    source = "+".join(f"0.25*sin(2*PI*{note}*t)" for note in notes)
+    stream = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc={source}|{source}:s={rate}:d={seconds}",
+         "-c:a", "sbc", "-b:a", "328k", "-f", "sbc", "-"], stdout=subprocess.PIPE, check=True).stdout
+    length = next(i for i in range(16, len(stream)) if stream[i:i + 3] == stream[:3])
+    return [stream[i:i + length] for i in range(0, len(stream) - length + 1, length)]
+
+
+def purity(samples, note, rate):
+    """How far everything but this note is below it, in dB."""
+    angle = 2 * math.pi * note / rate
+    c, s = [math.cos(angle * i) for i in range(len(samples))], [math.sin(angle * i) for i in range(len(samples))]
+    cc, ss, cs = sum(x * x for x in c), sum(x * x for x in s), sum(x * y for x, y in zip(c, s))
+    yc, ys = sum(x * y for x, y in zip(c, samples)), sum(x * y for x, y in zip(s, samples))
+    d = cc * ss - cs * cs
+    a, b = (yc * ss - ys * cs) / d, (ys * cc - yc * cs) / d
+    signal = sum((a * x + b * y) ** 2 for x, y in zip(c, s))
+    noise = sum((v - a * x - b * y) ** 2 for v, x, y in zip(samples, c, s))
+    return 10 * math.log10(signal / max(noise, 1e-9))
+
+
+def check_quiet_switching(chip):
+    """The amplifier only works on a settled output: nobody hears a click or a ramp."""
+    before = None
+    for t, rate, path, amplifier, block in chip.heard:
+        if amplifier:
+            assert path and rate > 40_000, f"the amplifier is on during a ramp at {t / 1e6:.2f} s"
+            if before is not None:
+                step = max(abs(a - b) for a, b in zip([before, *block], block))
+                assert step < 2_500, f"a jump of {step} at {t / 1e6:.2f} s"
+            elif abs(block[0]) > 200: raise AssertionError(f"switched on at {block[0]}")
+        before = block[-1] if amplifier else None
+
+
+def load(world, since, idle):
+    return 100 - 100 * (world.chip.idle - idle) / (world.chip.now - since)
+
+
+async def test_music_from_a_new_phone(world, rate=44100):
+    assert not [n for _, n, _ in world.log() if "Fault" in str(n)]
+    chime = world.sound()
+    assert 1_000 < max(map(abs, chime)) < 3_000, "two soft notes at the start"
+    connection = await world.connect()
+    await world.sees("Paired")
+    stream = await world.play(connection, encode(rate, 4, 1000), rate)
+    await world.sees("StreamStarted")
+    await world.wait(1_500)
+    begin, idle, dry = world.chip.now, world.chip.idle, world.chip.dry
+    await world.wait(1_000)
+    heard = world.sound(begin)
+    print(f"    {len(heard)} samples, peak {max(map(abs, heard))}, processor {load(world, begin, idle):.0f} %")
+    # The box follows the clock of the phone: the note is a little off its converter's.
+    best = max(purity(heard[:4096], 1000 * (1 + k / 4000), world.chip.rate()) for k in range(-10, 11))
+    assert best > 40, f"{best:.0f} dB"
+    assert world.chip.dry == dry, "the converter ran dry"
+    await stream.stop()
+    await world.sees("StreamStopped")
+    await world.wait(700)
+    assert not world.chip.pin(34), "the amplifier rests after the music"
+
+
+async def test_music_at_48_khz(world):
+    await test_music_from_a_new_phone(world, 48000)
+
+
+async def test_standby_and_music_wakes_it(world):
+    connection = await world.connect()
+    stream = await world.play(connection, encode(44100, 9, 1000))
+    await world.wait(800)
+    await world.press(20, 1_200)
+    await world.sees("Power", 0)
+    await world.sees("SoundClosed", 1)
+    await world.sees("Disconnected")
+    assert not world.chip.is_lit() and not world.chip.pin(34), "dark and silent"
+    assert world.chip.pin(7) and world.chip.pin(41), "the radio listens"
+    begin, idle = world.chip.now, world.chip.idle
+    await world.wait(500)
+    print(f"    processor in standby {load(world, begin, idle):.1f} %")
+    connection = await world.connect()
+    assert not world.chip.is_lit(), "a phone that comes back does not light the room"
+    await world.play(connection, encode(44100, 3, 1000))
+    await world.sees("Power", 1)
+    await world.wait(900)
+    assert world.chip.is_lit() and world.sound(world.chip.now - 100_000), "music wakes the box"
+
+
+async def test_the_home_switches_it_off_and_on(world):
+    connection = await world.connect()
+    channel = await connection.create_l2cap_channel(l2cap.ClassicChannelSpec(psm=0x1001, mtu=1000))
+    answers = asyncio.Queue()
+    channel.sink = answers.put_nowait
+
+    async def ask(*command):
+        channel.write(bytes(command))
+        for _ in range(100):
+            if not answers.empty(): return answers.get_nowait()
+            await world.wait(10)
+        raise AssertionError(f"no answer to {command}")
+    assert await ask(0xE0, 0) == bytes([4, 0xE0, 0x55])
+    await world.sees("SoundClosed", 1)
+    state = await ask(0xE1)
+    assert state[:5] == bytes([4, 0xE1, 0x55, 1, 0]), state
+    assert not world.chip.is_lit()
+    assert await ask(0xE0, 1) == bytes([4, 0xE0, 0x55])
+    await world.sees("SoundOpened", times=2)
+    state = await ask(0xE1)
+    assert state[4] == 1 and state[10] == 25, f"on, 25 degrees: {list(state)}"
+    assert world.chip.is_lit()
+
+
+async def test_the_original_application(world):
+    connection = await world.connect()
+    port = await (await rfcomm.Client(connection).start()).open_dlc(1)
+    received = bytearray()
+    port.sink = received.extend
+
+    def frame(*body):
+        length = len(body) + 2
+        content = bytes([length & 0xFF, length >> 8, *body])
+        content += (sum(content) & 0xFFFF).to_bytes(2, "little")
+        for special in (3, 1, 2): content = content.replace(bytes([special]), bytes([3, special + 3]))
+        return b"\x01" + content + b"\x02"
+    # A red dot in the corner, as the original application sends pictures.
+    port.write(frame(0x44, 0, 0x0A, 0x0A, 4, 1, *[0] * 49))
+    port.write(frame(0x08, 16))
+    await world.wait(2_500)
+    assert received.count(1) == received.count(2) == 2, received.hex()
+    assert world.chip.scenes[-1][1].startswith("R.........\n.........."), "\n" + world.chip.scenes[-1][1]
+
+
+async def test_it_ends_and_knows_its_phone_next_time(world):
+    await (await world.connect()).disconnect()
+    world.chip.held |= {0, 15}
+    for _ in range(500):
+        if world.chip.finished: break
+        try: await world.wait(10)
+        except AssertionError: break
+    chip = world.chip
+    assert chip.finished and [n for _, n, _ in world.log()][-1] == "Ended", speaker_log.show(world.log())
+    values = {n: v for _, n, v in world.log()}
+    assert values["AnswersWithMainPower"] == values["AnswersWithoutMainPower"] == 1, values
+    assert not chip.is_lit() and not chip.pin(41) and not chip.pin(34) and not chip.pin(7), "everything is off"
+    for address in (0x410000, 0x410020, 0x436000, 0x400034, 0x400038): assert chip.regs[address] == START.get(address, 0), hex(address)
+    again = World(saved=bytes(chip.mu.mem_read(speaker_log.SAVED, speaker_log.SAVED_SIZE)))
+    try:
+        again.phone.keystore = world.phone.keystore
+        await again.start()
+        await again.sees("Connected")
+    finally: again.running.cancel()
+    assert not again.chip.errors, again.chip.errors
+
+
+async def test_without_an_answer_from_the_radio(world):
+    world.realtek.speed = 9600  # as good as dead
+    await world.sees("RadioFault", 0, 9_000)
+    picture = world.chip.scenes[-1][1]
+    assert "R" in picture, picture
+    await world.wait(3_000)
+    await world.press(2)
+    await world.press(20)
+    assert world.chip.is_lit() and world.sound(), "the rest works"
+
+
+test_without_an_answer_from_the_radio.before = lambda world: setattr(world.realtek, "speed", 9600)
+test_music_at_48_khz.options = {"empty_word": True}
+test_standby_and_music_wakes_it.options = {"microphone_on": True}
+
+
+async def attempt(name, test):
+    world, begin = World(**getattr(test, "options", {})), time.time()
+    try:
+        if hasattr(test, "before"): test.before(world)
+        else: await world.start()
+        await test(world)
+        assert not world.chip.errors, "\n".join(world.chip.errors)
+        check_quiet_switching(world.chip)
+        print(f"ok   {name} ({world.chip.now / 1e6:.1f} s in {time.time() - begin:.1f} s)")
+        return 0
+    except Exception as error:
+        print(f"FAIL {name}: {error!r}\n{speaker_log.show(world.log())}\n" + "\n".join(world.chip.errors))
+        return 1
+
+
+def main(part):
+    names = [name[5:] for name in globals() if name.startswith("test_") and part in name]
+    if len(names) == 1:
+        logging.disable(logging.CRITICAL)
+        code = asyncio.run(asyncio.wait_for(attempt(names[0], globals()["test_" + names[0]]), 55))
+        sys.stdout.flush()
+        os._exit(code)
+    # Each in its own process: an emulated box fills a core.
+    runs = [subprocess.Popen([sys.executable, __file__, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for name in names]
+    outputs = [(run.communicate()[0], run.returncode) for run in runs]
+    print("".join(output for output, _ in outputs), end="")
+    sys.exit(any(code for _, code in outputs))
+
+
 if __name__ == "__main__":
-    chip = make_chip()
-    realtek = Realtek(chip, lambda packet: None)
-    begin = time.time()
-    while chip.now < 5e6 and not chip.finished and len(chip.errors) < 10: chip.run(5_000)
-    print(f"{chip.now / 1e6:.2f} s in {time.time() - begin:.1f} s, pc {chip.pc:#x}, patched {realtek.is_patched}, {len(realtek.pieces)} pieces, noise {realtek.noise}")
-    print("\n".join(chip.errors))
-    print(speaker_log.show(read_log(chip)))
-    print(len(chip.heard), "blocks", chip.dry, "dry", len(chip.scenes), "pictures")
-    for t, picture in chip.scenes[-2:]: print(t / 1e6); print(draw(picture))
+    main(sys.argv[1] if len(sys.argv) > 1 else "")

@@ -360,4 +360,5 @@ async def main():
     os._exit(any(result.startswith("FAIL") for result in results))
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

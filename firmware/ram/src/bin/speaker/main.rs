@@ -174,9 +174,15 @@ fn is_due(now: u32, due: &mut u32, period: u32) -> bool {
     is_due
 }
 
-fn start_radio(radio: &mut Radio, host: &mut Host, screen: &mut Screen) -> bool {
+fn start_radio(
+    radio: &mut Radio,
+    host: &mut Host,
+    screen: &mut Screen,
+    output: &mut Output,
+    player: &mut Player,
+) -> bool {
     let mut seen = radio::Start::default();
-    let result = radio.start(&mut seen);
+    let result = radio.start(&mut seen, &mut || output.fill(player));
     for word in seen.version.chunks(4) {
         note(Note::RadioVersion, word.iter().fold(0, |sum, byte| sum << 8 | u32::from(*byte)));
     }
@@ -244,9 +250,8 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, packet: &mut [
     if output.is_broken() {
         screen.show_fault(4);
     }
-    output.fill(&mut speaker.player);
     let mut starts = 1;
-    let mut has_radio = start_radio(radio, host, screen);
+    let mut has_radio = start_radio(radio, host, screen, &mut output, &mut speaker.player);
 
     let now = time::now();
     let (mut buttons_due, mut picture_due, mut measure_due, mut counters_due) = (now, now, now, now);
@@ -312,7 +317,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, packet: &mut [
             is_busy = true;
         }
         if core::mem::take(&mut speaker.is_lost) {
-            has_radio = starts < RADIO_STARTS && start_radio(radio, host, screen);
+            has_radio = starts < RADIO_STARTS && start_radio(radio, host, screen, &mut output, &mut speaker.player);
             starts += 1;
         }
 

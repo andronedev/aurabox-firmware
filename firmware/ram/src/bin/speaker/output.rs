@@ -55,6 +55,7 @@ impl Output {
     }
 
     pub fn close(&mut self) {
+        self.chime = None;
         if let Some(sound) = self.sound.take() {
             self.is_loud = false;
             note(Note::SoundClosed, sound.close().is_ok().into());

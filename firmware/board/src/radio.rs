@@ -63,15 +63,22 @@ impl Radio {
     }
 
     /// Resets the controller and makes it ready for its first HCI command. Takes
-    /// about two seconds. Interrupts have to be running.
-    pub fn start(&mut self, seen: &mut Start) -> Result<(), Fault> {
+    /// about two seconds, during which `meanwhile` is called again and again.
+    /// Interrupts have to be running.
+    pub fn start(&mut self, seen: &mut Start, meanwhile: &mut dyn FnMut()) -> Result<(), Fault> {
+        let mut pause = |ms| {
+            time::wait_until(ms, || {
+                meanwhile();
+                false
+            });
+        };
         let begin = time::now();
         pins::set_radio(false);
         uart::open(Speed::Slow);
         self.framer.reset();
-        time::wait_ms(100);
+        pause(100);
         pins::set_radio(true);
-        time::wait_ms(500);
+        pause(500);
 
         let mut answer = [0; 16];
         self.ask(RESET, 200, &mut answer).ok_or(Fault::Silent)?;
@@ -82,10 +89,10 @@ impl Radio {
         }
         seen.speed_answered = self.ask(SET_SPEED, 100, &mut answer).is_some();
         time::wait_until(20, uart::is_idle);
-        time::wait_ms(50);
+        pause(50);
         uart::set_speed(Speed::Fast);
-        self.send_patch(seen)?;
-        time::wait_ms(1_100);
+        self.send_patch(seen, &mut || pause(0))?;
+        pause(1_100);
         while uart::pop().is_some() {}
         self.framer.reset();
         seen.milliseconds = time::now() - begin;
@@ -103,7 +110,7 @@ impl Radio {
         pins::set_radio(false);
     }
 
-    fn send_patch(&mut self, seen: &mut Start) -> Result<(), Fault> {
+    fn send_patch(&mut self, seen: &mut Start, meanwhile: &mut dyn FnMut()) -> Result<(), Fault> {
         let mut config = [0; CONFIG_LENGTH];
         let mut address = [0; 6];
         flash::read_into(CONFIG, &mut config).map_err(|_| Fault::NoPatch)?;
@@ -116,6 +123,7 @@ impl Radio {
 
         const LENGTH: usize = PATCH_LENGTH + CONFIG_LENGTH;
         for (index, start) in (0..LENGTH).step_by(PIECE).enumerate() {
+            meanwhile();
             let length = PIECE.min(LENGTH - start);
             let is_last = start + length == LENGTH;
             let index = index as u8 | if is_last { LAST } else { 0 };
