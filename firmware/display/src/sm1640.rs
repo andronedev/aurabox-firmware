@@ -1,8 +1,9 @@
 pub const CHIPS: usize = 3;
-pub const GRIDS: usize = 16;
+/// The chips have 16; the board uses 15.
+pub const GRIDS: usize = 15;
 
-/// One byte per grid, one bit per LED.
-pub type ChipData = [u8; GRIDS];
+/// For each chip, one byte per grid and one bit per LED.
+pub type Frame = [[u8; GRIDS]; CHIPS];
 
 const WRITE_AUTO_INCREMENT: u8 = 0x40;
 const ADDRESS_0: u8 = 0xC0;
@@ -35,17 +36,22 @@ impl<L: Lines> Sm1640<L> {
         lines.data([true; CHIPS]);
         lines.clock(true);
         lines.settle();
-        Self(lines)
+        let mut chips = Self(lines);
+        chips.command(WRITE_AUTO_INCREMENT);
+        chips
     }
 
-    pub fn show(&mut self, chips: &[ChipData; CHIPS], brightness: Brightness) {
-        self.command(WRITE_AUTO_INCREMENT);
+    /// The chips keep the frame and refresh the LEDs by themselves.
+    pub fn show(&mut self, chips: &Frame) {
         self.start();
         self.byte([ADDRESS_0; CHIPS]);
         for grid in 0..GRIDS {
             self.byte([chips[0][grid], chips[1][grid], chips[2][grid]]);
         }
         self.stop();
+    }
+
+    pub fn on(&mut self, brightness: Brightness) {
         self.command(DISPLAY_ON | brightness.0);
     }
 
@@ -82,7 +88,6 @@ impl<L: Lines> Sm1640<L> {
             self.0.clock(true);
             self.0.settle();
             self.0.clock(false);
-            self.0.settle();
         }
     }
 }

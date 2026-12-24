@@ -1,11 +1,11 @@
 //! Registers of the Anyka AK1052C, read from the boot ROM and the original stage 1.
+use core::arch::asm;
 use core::ptr::{read_volatile, write_volatile};
 
 use display::{CHIPS, Lines};
 
 const TIMER: usize = 0x40_0018;
 const TIMER_MHZ: u32 = 26;
-const TIMER_LONGEST_US: u32 = 1_000_000;
 
 const PINMUX_A: usize = 0x40_0074;
 const PINMUX_B: usize = 0x40_0108;
@@ -26,19 +26,69 @@ fn modify(address: usize, clear: u32, set: u32) {
     unsafe { write_volatile(address as *mut u32, read_volatile(address as *const u32) & !clear | set) }
 }
 
-/// The boot ROM's own delay (0x03BC), which waits on a 26 MHz countdown.
-pub fn delay_us(mut us: u32) {
-    while us > 0 {
-        let part = us.min(TIMER_LONGEST_US);
+/// The 26 MHz countdown used by the boot ROM's own delay (0x03BC).
+pub struct Countdown(());
+
+impl Countdown {
+    /// At most 2.5 s.
+    pub fn start(us: u32) -> Self {
         // SAFETY: the timer register, which nothing else uses once the ROM has called us.
         unsafe {
             write_volatile(TIMER as *mut u32, 1 << 28);
-            write_volatile(TIMER as *mut u32, part * TIMER_MHZ);
-            modify(TIMER, 0, 0b11 << 26);
-            while read_volatile(TIMER as *const u32) & 1 << 29 == 0 {}
-            write_volatile(TIMER as *mut u32, 1 << 28);
+            write_volatile(TIMER as *mut u32, us * TIMER_MHZ);
         }
-        us -= part;
+        modify(TIMER, 0, 0b11 << 26);
+        Self(())
+    }
+
+    pub fn running(&self) -> bool {
+        // SAFETY: as above.
+        unsafe { read_volatile(TIMER as *const u32) & 1 << 29 == 0 }
+    }
+}
+
+pub fn delay_ms(ms: u32) {
+    for _ in 0..ms {
+        let millisecond = Countdown::start(1_000);
+        while millisecond.running() {}
+    }
+}
+
+fn spin(turns: u32) {
+    for _ in 0..turns {
+        // SAFETY: does nothing; it only keeps the loop.
+        unsafe { asm!("nop", options(nomem, nostack, preserves_flags)) }
+    }
+}
+
+/// Turns of `spin` in a millisecond.
+pub fn spins_per_ms() -> u32 {
+    const BATCH: u32 = 50;
+    let millisecond = Countdown::start(1_000);
+    let mut turns = 0;
+    while millisecond.running() {
+        spin(BATCH);
+        turns += BATCH;
+    }
+    turns
+}
+
+/// The original firmware leaves the caches off before USB boot, which makes code
+/// in RAM several times slower. The data cache would need the MMU.
+pub fn set_instruction_cache(on: bool) {
+    // SAFETY: empties the cache before changing its enable bit; memory stays coherent.
+    unsafe {
+        asm!(
+            "mcr p15, 0, {zero}, c7, c5, 0",
+            "mrc p15, 0, {control}, c1, c0, 0",
+            "bic {control}, {control}, #0x1000",
+            "orr {control}, {control}, {bit}",
+            "mcr p15, 0, {control}, c1, c0, 0",
+            zero = in(reg) 0,
+            bit = in(reg) u32::from(on) << 12,
+            control = out(reg) _,
+            options(nostack),
+        );
     }
 }
 
@@ -54,13 +104,15 @@ const fn masks(pins: [u8; CHIPS]) -> [u32; 2] {
 }
 
 /// The lines of the LED drivers.
-pub struct Leds(());
+pub struct Leds {
+    half_period: u32,
+}
 
 impl Leds {
     const CLOCK: [u32; 2] = masks(CLOCK_PINS);
     const DATA: [u32; 2] = masks(DATA_PINS);
 
-    pub fn claim() -> Self {
+    pub fn claim(spins_per_ms: u32) -> Self {
         // Pins 48-50, 1 and 6, then 38, as plain GPIO.
         modify(PINMUX_A, 0b111 << 5 | 0b11 << 17 | 0b11 << 19, 0);
         modify(PINMUX_B, 0b111 << 19, 0);
@@ -68,7 +120,8 @@ impl Leds {
             modify(bank.output, 0, clock | data);
             modify(bank.input, clock | data, 0);
         }
-        Self(())
+        // 500 ns, the chips' rated 1 MHz clock.
+        Self { half_period: spins_per_ms / 2_000 + 1 }
     }
 }
 
@@ -90,6 +143,6 @@ impl Lines for Leds {
     }
 
     fn settle(&mut self) {
-        delay_us(1);
+        spin(self.half_period);
     }
 }

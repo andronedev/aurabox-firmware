@@ -1,5 +1,5 @@
 /* Loaded over USB into free RAM and called by the boot ROM, on the ROM's stack. */
-MEMORY { RAM : ORIGIN = 0x80C000, LENGTH = 16K }
+MEMORY { RAM : ORIGIN = 0x80C000, LENGTH = 16K - 64 } /* the last 64 bytes hold the report */
 ENTRY(entry)
 SECTIONS {
     .text : { KEEP(*(.text.entry)) *(.text .text.*) } > RAM

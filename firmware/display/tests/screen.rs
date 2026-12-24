@@ -1,4 +1,4 @@
-use display::{Brightness, CHIPS, Canvas, GRIDS, LEVELS, Lines, Rgb, SIZE, Sm1640};
+use display::{Brightness, CHIPS, Canvas, GRIDS, Lines, Rgb, SHADES, SIZE, Sm1640};
 
 /// Decodes the lines the way the chips do.
 #[derive(Default)]
@@ -58,10 +58,9 @@ fn lit(memory: &[[u8; GRIDS]; CHIPS], x: usize, y: usize) -> [bool; 3] {
 fn every_pixel_reaches_its_led_and_no_other() {
     for target in 0..SIZE * SIZE {
         let (tx, ty) = (target % SIZE, target / SIZE);
-        let canvas = Canvas::from_fn(|x, y| if (x, y) == (tx, ty) { Rgb::new(LEVELS, 0, LEVELS) } else { Rgb::BLACK });
+        let canvas = Canvas::from_fn(|x, y| if (x, y) == (tx, ty) { Rgb::new(SHADES, 0, SHADES) } else { Rgb::BLACK });
         let mut chips = Chips::default();
-        Sm1640::new(&mut chips).show(&canvas.render(3), Brightness::new(5));
-        assert_eq!(chips.control, [0x8D; CHIPS]);
+        Sm1640::new(&mut chips).show(&canvas.frames()[0]);
         for y in 0..SIZE {
             for x in 0..SIZE {
                 let on = (x, y) == (tx, ty);
@@ -72,22 +71,25 @@ fn every_pixel_reaches_its_led_and_no_other() {
 }
 
 #[test]
-fn off_blanks_the_chips() {
-    let mut chips = Chips::default();
-    Sm1640::new(&mut chips).off();
-    assert_eq!(chips.control, [0x80; CHIPS]);
+fn power_and_brightness_reach_every_chip() {
+    let mut lines = Chips::default();
+    Sm1640::new(&mut lines).on(Brightness::new(5));
+    assert_eq!(lines.control, [0x8D; CHIPS]);
+    Sm1640::new(&mut lines).off();
+    assert_eq!(lines.control, [0x80; CHIPS]);
 }
 
 #[test]
-fn a_level_is_lit_for_that_share_of_the_cycle() {
-    for level in 0..=LEVELS {
-        let canvas = Canvas::filled(Rgb::new(level, LEVELS - level, 0));
-        let mut count = [0u8; 3];
-        for step in 0..u32::from(LEVELS) {
-            for (total, on) in count.iter_mut().zip(lit(&canvas.render(step), 4, 7)) {
-                *total += u8::from(on);
-            }
-        }
-        assert_eq!(count, [level, LEVELS - level, 0]);
+fn a_shade_is_lit_for_that_share_of_the_frames() {
+    for level in 0..=SHADES {
+        let frames = Canvas::from_fn(|_, _| Rgb::new(level, SHADES - level, 0)).frames();
+        let count = [0, 1, 2].map(|channel| frames.iter().filter(|frame| lit(frame, 4, 7)[channel]).count());
+        assert_eq!(count, [usize::from(level), usize::from(SHADES - level), 0]);
     }
+}
+
+#[test]
+fn pure_colours_need_a_single_frame() {
+    let frames = Canvas::from_fn(|x, _| if x % 2 == 0 { Rgb::WHITE } else { Rgb::RED }).frames();
+    assert!(frames.iter().all(|frame| *frame == frames[0]));
 }

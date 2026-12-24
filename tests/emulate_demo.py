@@ -1,56 +1,84 @@
-"""Run ram-demo.bin in an ARM emulator (needs unicorn): emulate_demo.py program.bin seconds"""
-import struct,sys
-from unicorn import *
+"""Run ram-demo.bin in an ARM emulator with a model of the LED chips.
+
+Needs unicorn. Usage: emulate_demo.py firmware/target/ram-demo.bin
+Time is simulated from register accesses, so speeds are not those of the box.
+"""
+import struct, sys
+
+from unicorn import UC_ARCH_ARM, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_ARM, Uc
 from unicorn.arm_const import *
-code=open(sys.argv[1],"rb").read()
-mu=Uc(UC_ARCH_ARM,UC_MODE_ARM); mu.ctl_set_cpu_model(UC_CPU_ARM_926)
-mu.mem_map(0x800000,0x28000); mu.mem_map(0x400000,0x1000); mu.mem_map(0,0x1000)
-mu.mem_write(0x80C000,code)
-regs={0x400074:0xffffffff,0x400108:0xffffffff,0x40007c:0xffffffff,0x400084:0xffffffff,0x400080:0,0x400088:0,0x400018:0}
-CLK=[6,49,38]; DAT=[50,48,1]; t=[0]; other=set()
-class C: pass
-chips=[]
-for i in range(3):
-    c=C(); c.clk=c.dat=1; c.sh=[]; c.msg=[]; c.mem=[0]*16; c.ctl=0; chips.append(c)
-frames=[]; frames_n=[0]
-def pin(p): return regs[0x400080 if p<32 else 0x400088]>>(p%32)&1
-def upd():
-    for i,c in enumerate(chips):
-        k,d=pin(CLK[i]),pin(DAT[i])
-        if k and c.clk and d!=c.dat:
-            m=c.msg; c.msg=[]; c.sh=[]
-            if d and m:
-                if m[0]==0xc0: assert len(m)==17,len(m); c.mem=m[1:]
-                elif m[0]!=0x40:
-                    c.ctl=m[0]
-                    if i==2:
-                        frames_n[0]+=1
-                        s=tuple(tuple(x.mem) for x in chips)
-                        if not frames or frames[-1][1]!=s: frames.append((t[0],s,[x.ctl for x in chips]))
-        elif k and not c.clk:
-            c.sh.append(d)
-            if len(c.sh)==8: c.msg.append(sum(b<<n for n,b in enumerate(c.sh))); c.sh=[]
-        c.clk,c.dat=k,d
-def rd(u,a,ad,sz,v,_):
-    if ad not in regs: other.add(hex(ad))
-    val=regs.get(ad,0)
-    if ad==0x400018 and val&(3<<26): t[0]+=(val&0x3ffffff)/26; val|=1<<29
-    u.mem_write(ad,struct.pack("<I",val))
-def wr(u,a,ad,sz,v,_):
-    v&=0xffffffff
-    if ad not in regs: other.add(hex(ad))
-    regs[ad]=v
-    if ad in(0x400080,0x400088): upd()
-mu.hook_add(UC_HOOK_MEM_READ,rd,begin=0x400000,end=0x400fff); mu.hook_add(UC_HOOK_MEM_WRITE,wr,begin=0x400000,end=0x400fff)
-lo=[0x826f00]
-mu.reg_write(UC_ARM_REG_SP,0x826c00); mu.reg_write(UC_ARM_REG_LR,0x100)
-import time; T=time.time()
-mu.emu_start(0x80C000,0x100,timeout=int(float(sys.argv[2])*1e6))
-def show(s):
+
+CLOCK, DATA, TIMER = [6, 49, 38], [50, 48, 1], 0x400018
+regs = {a: 0xFFFFFFFF for a in (0x400074, 0x400108, 0x40007C, 0x400084)} | {0x400080: 0, 0x400088: 0, TIMER: 0}
+now, deadline, scenes, errors = 0.0, 0.0, [], []
+
+
+class Chip:
+    def __init__(self): self.clock = self.data = 1; self.bits, self.message, self.memory, self.control = [], [], [0] * 16, 0
+
+
+chips = [Chip() for _ in CLOCK]
+
+
+def pin(p): return regs[0x400080 if p < 32 else 0x400088] >> (p % 32) & 1
+
+
+def lines_changed():
+    for i, c in enumerate(chips):
+        clock, data = pin(CLOCK[i]), pin(DATA[i])
+        if clock and c.clock and data != c.data:
+            m, c.message, c.bits = c.message, [], []
+            if data and m:
+                if m[0] == 0xC0:
+                    if len(m) != 16: errors.append(f"frame of {len(m)} bytes")
+                    c.memory[: len(m) - 1] = m[1:]
+                    if i == 2: scenes.append((now, tuple(tuple(x.memory) for x in chips)))
+                elif m[0] != 0x40: c.control = m[0]
+        elif clock and not c.clock:
+            c.bits.append(data)
+            if len(c.bits) == 8: c.message.append(sum(b << n for n, b in enumerate(c.bits))); c.bits = []
+        c.clock, c.data = clock, data
+
+
+def on_read(uc, access, address, size, value, _):
+    global now
+    if address not in regs: errors.append(f"read of {address:#x}")
+    v = regs.get(address, 0)
+    if address == TIMER:
+        now += 250
+        v = v & ~(1 << 29) | (now >= deadline) << 29
+    uc.mem_write(address, struct.pack("<I", v))
+
+
+def on_write(uc, access, address, size, value, _):
+    global now, deadline
+    value &= 0xFFFFFFFF
+    if address not in regs: errors.append(f"write to {address:#x}")
+    regs[address] = value
+    now += 4
+    if address == TIMER and value >> 26 & 3: deadline = now + (value & 0x3FFFFFF) / 26
+    if address in (0x400080, 0x400088): lines_changed()
+
+
+mu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
+mu.ctl_set_cpu_model(UC_CPU_ARM_926)
+for base, size in ((0x800000, 0x28000), (0x400000, 0x1000), (0, 0x1000)): mu.mem_map(base, size)
+mu.mem_write(0x80C000, open(sys.argv[1], "rb").read())
+mu.hook_add(UC_HOOK_MEM_READ, on_read, begin=0x400000, end=0x400FFF)
+mu.hook_add(UC_HOOK_MEM_WRITE, on_write, begin=0x400000, end=0x400FFF)
+mu.reg_write(UC_ARM_REG_SP, 0x826C00)
+mu.reg_write(UC_ARM_REG_LR, 0x100)
+mu.emu_start(0x80C000, 0x100)
+
+
+def draw(memory):
     for y in range(10):
-        r=""
-        for x in range(10):
-            i=10*y+9-x; b=[s[i//40][i%40//8*3+k]>>(i%8)&1 for k in range(3)]; r+=".RGYBMCW"[b[0]+2*b[1]+4*b[2]]
-        print("   ",r)
-print("returned",mu.reg_read(UC_ARM_REG_PC)==0x100,"device time %.1f s"%(t[0]/1e6),"frames",frames_n[0],"distinct",len(frames),"lowest write",hex(lo[0]),"other regs",other,"ctl",[hex(c.ctl) for c in chips],"mux",hex(regs[0x400074]),hex(regs[0x400108]),"dir",hex(regs[0x40007c]),hex(regs[0x400084]))
-for f in frames[:5]: print("%.2f s"%(f[0]/1e6),[hex(c) for c in f[2]]); show(f[1])
+        leds = [10 * y + 9 - x for x in range(10)]
+        print("   ", "".join(".RGYBMCW"[sum((memory[i // 40][i % 40 // 8 * 3 + k] >> i % 8 & 1) << k for k in range(3))] for i in leds))
+
+
+kept = [s for i, s in enumerate(scenes) if i == 0 or s[1] != scenes[i - 1][1]]
+print(f"returned after {now / 1e6:.1f} s, {len(scenes)} frames sent, {len(kept)} changes, controls {[hex(c.control) for c in chips]}")
+print("report", struct.unpack("<2I", mu.mem_read(0x80FFC0, 8)))
+for i in (1, 2, 3, -2, -1): print(f"at {kept[i][0] / 1e6:.2f} s"); draw(kept[i][1])
+if errors: sys.exit(f"errors: {sorted(set(errors))[:5]}")

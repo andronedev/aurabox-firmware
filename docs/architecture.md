@@ -6,8 +6,8 @@ Goal: a box that is better than when it was sold. Rust, the home as first-class 
 
 | Wish | Verdict | Why |
 |---|---|---|
-| Real-time screen | yes | three SM1640 chips on six pins, one full frame in about 0.5 ms |
-| Shades of colour | to see on the box | an LED is only on or off (8 colours originally); shades need fast blinking, limited by the chips' own scan |
+| Real-time screen | yes | three SM1640 chips on six pins; the chips redraw 125 times a second, so that is the real limit |
+| Shades of colour | to see on the box | an LED is only on or off (8 colours originally); 4 levels per colour may be steady, at the cost of a processor busy sending frames |
 | On and off from anywhere at home | yes, as standby | the radio must keep listening; after a full power-off nothing can wake it but the button |
 | Always plugged in | yes | no automatic power-off of ours; idle current and battery care to measure |
 | Wi-Fi | **no** | the only radio is the RTL8761AT, a Bluetooth controller; the radio report declares Bluetooth only |

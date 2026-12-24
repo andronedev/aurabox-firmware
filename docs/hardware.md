@@ -30,6 +30,13 @@ Read from the original stage 1 (`0x802CCC`, `0x802EA4`, table at `0x805184`).
 
 LED = `10 * y + 9 - x`. In its chip, LED `n` uses bit `n % 8` of byte `n % 40 / 8 * 3 + colour`, colour 0 to 2 for red, green, blue (order to confirm on the box). Each LED is on or off; a chip has 8 brightness levels for all its LEDs.
 
+The TM1640 datasheet, taken as the equivalent part, gives one 500 us slot per grid, so 8 ms for the whole screen (125 Hz), and a clock of at least 1 MHz.
+
+### Shades
+
+- 2026-12-24, first Rust program on the box: the screen lights up from our code, but shades flickered a lot. They were spread over 15 frames, which the 125 Hz scan turns into 8 Hz at best, and frames were computed too slowly with the caches off (the 20 s demo took over a minute).
+- New approach, not seen on the box yet: pure colours are sent once and left alone; a shade repeats its 3 frames within one 500 us slot, which needs about 6,000 frames per second.
+
 ## Open
 
 - Does it stay on for hours when idle, plugged in, screen off?

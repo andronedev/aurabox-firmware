@@ -3,7 +3,7 @@
 Nothing is written to the flash: switching the box off brings the original
 firmware back. The box answers again once the program returns.
 """
-import sys, time
+import struct, sys, time
 from pathlib import Path
 
 import usb.core
@@ -14,6 +14,7 @@ from read_boot import IDENTIFY, connect
 
 DEMO = Path(__file__).parent.parent / "firmware/target/ram-demo.bin"
 LONGEST = 60
+REPORT = 0x80FFC0
 
 
 def run(box, program):
@@ -26,6 +27,8 @@ def run(box, program):
         try:
             if box.read_cmd(IDENTIFY, 13) == b"ANYKA DESIGNE":
                 print(f"finished in about {time.time() - start:.0f} s, the box answers again")
+                spins, rate = struct.unpack("<2I", box.memory(REPORT, 64)[:8])
+                print(f"processor: {spins} spins per ms; screen: {rate} frames per second")
                 return
         except usb.core.USBTimeoutError:
             pass
