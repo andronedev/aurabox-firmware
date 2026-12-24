@@ -4,9 +4,10 @@
 set -e
 cd "$(dirname "$0")"
 [ "$1" = --no-tests ] || cargo test --quiet
+# A panic becomes an unknown instruction, which the safety net of `board` catches: no messages.
 # What needs no speed is built in Thumb, a third smaller: it all has to fit in the RAM.
 thumb='rustflags=["-Ctarget-feature=+thumb-mode"]'
-RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Dwarnings" \
+RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Dwarnings -Zunstable-options -Cpanic=immediate-abort" \
     cargo build --quiet --release -Zbuild-std=core -Zbuild-std-features=compiler-builtins-mem \
     -Zprofile-rustflags --config "profile.release.package.bluetooth.$thumb" \
     --config "profile.release.package.product.$thumb" --config "profile.release.package.ram.$thumb" \

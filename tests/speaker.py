@@ -2,7 +2,7 @@
 
 Needs unicorn and bumble. Usage: speaker.py [part of a test name]
 """
-import asyncio, logging, math, os, random, subprocess, sys, time
+import asyncio, logging, math, os, random, re, struct, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -13,6 +13,7 @@ from bumble.host import Host
 from bumble.link import LocalLink
 from bumble.pairing import PairingConfig, PairingDelegate
 from bumble.transport.common import AsyncPipeSink
+from unicorn.arm_const import UC_ARM_REG_CPSR
 
 import speaker_log
 from bluetooth import BOX, PHONE, Radio, Trust
@@ -22,7 +23,6 @@ ROOT = Path(__file__).parent.parent
 PROGRAM = ROOT / "firmware/target/speaker.bin"
 ENTRY = 0x804040
 LIMIT = 100  # seconds; a test takes about ten on a computer at rest
-MEMORY_END = 0x825700
 PATCH, PATCH_LENGTH, CONFIG, ADDRESS = 0xC6490, 19060, 0xC6450, 0x1C05F4
 
 
@@ -420,6 +420,36 @@ async def test_without_an_answer_from_the_radio(world):
     assert world.chip.is_lit() and world.sound(), "the rest works"
 
 
+async def crash(world, instructions, cause):
+    """The program meets these instructions in the middle of its work."""
+    chip = world.chip
+    await world.wait(300)
+    while chip.pc & 1 or chip.mu.reg_read(UC_ARM_REG_CPSR) & 0x1F != 0x13: await world.wait(1)
+    place = chip.pc
+    chip.mu.mem_write(place, struct.pack(f"<{len(instructions)}I", *instructions))
+    chip.mu.ctl_remove_cache(place, place + 4 * len(instructions))
+    # Only the interrupts keep it going from there, which is quick to emulate.
+    await asyncio.wait([world.running])
+    values = {name: value for _, name, value in world.log()}
+    assert chip.finished and "Ended" in values, (chip.finished, chip.errors, values)
+    assert values["Crash"] == cause and 0 <= values["CrashPlace"] - place <= 12, (values, hex(place))
+    assert values.get("CrashTrail"), values
+    assert not chip.is_lit() and not chip.pin(41) and not chip.pin(34) and not chip.pin(7), "everything is off"
+    assert any("R" in picture for _, picture in chip.scenes[-2:]), "a red digit"
+
+
+async def test_a_bad_instruction_gives_the_box_back(world):
+    await crash(world, [0xE7F000F0], 1)
+
+
+async def test_a_bad_address_gives_the_box_back(world):
+    await crash(world, [0xE3A00603, 0xE5900000], 3)  # mov r0, #0x300000; ldr r0, [r0]
+
+
+async def test_a_program_that_hangs_gives_the_box_back(world):
+    await crash(world, [0xEE070F90, 0xEAFFFFFD], 4)  # sleep; back to sleep
+
+
 test_without_an_answer_from_the_radio.before = lambda world: setattr(world.realtek, "speed", 9600)
 test_music_at_48_khz.options = {"empty_word": True}
 test_standby_and_music_wakes_it.options = {"microphone_on": True}
@@ -433,10 +463,10 @@ async def attempt(name, test):
         await test(world)
         assert not world.chip.errors, "\n".join(world.chip.errors)
         check_quiet_switching(world.chip)
-        stack = bytes(world.chip.mu.mem_read(MEMORY_END, STACK - MEMORY_END))
-        paint = bytes.fromhex("3CA5C35A")
-        used = next(i for i in range(0, len(stack), 4) if stack[i:i + 4] != paint)
-        spare = min(used, world.chip.deepest - MEMORY_END)
+        # The program paints what lies between its memory and its stack.
+        memory = bytes(world.chip.mu.mem_read(ENTRY, STACK - ENTRY))
+        free = max(re.finditer(rb"(?:\x3C\xA5\xC3\x5A)+", memory), key=lambda run: len(run[0]))
+        spare = min(free.end(), world.chip.deepest - ENTRY) - free.start()
         assert spare > 600, f"only {spare} bytes of the stack are left"
         print(f"ok   {name} ({world.chip.now / 1e6:.1f} s in {time.time() - begin:.1f} s, {spare} bytes of stack left)")
         return 0

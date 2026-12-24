@@ -128,12 +128,10 @@ fn main() {
             let sent = if home { host.send_home(link, &bytes) } else { host.send_serial(link, &bytes) };
             assert!(sent, "the echo leaves");
         }
-        let mut packet = [0; 1100];
-        while let Some((kind, length)) = host.transmit(&mut packet[1..]) {
-            packet[0] = kind;
-            if stream.write_all(&packet[..=length]).is_err() {
-                return;
-            }
+        let mut packets = Vec::new();
+        while host.transmit(|byte| packets.push(byte)) {}
+        if stream.write_all(&packets).is_err() {
+            return;
         }
     }
 }

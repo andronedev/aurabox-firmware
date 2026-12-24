@@ -22,6 +22,8 @@ pub mod pins;
 #[cfg(target_arch = "arm")]
 pub mod radio;
 #[cfg(target_arch = "arm")]
+pub mod rescue;
+#[cfg(target_arch = "arm")]
 pub mod sound;
 #[cfg(target_arch = "arm")]
 pub mod time;
@@ -31,6 +33,7 @@ mod uart;
 #[cfg(target_arch = "arm")]
 pub use registers::silence_microphone;
 
+/// Never reached: the build turns a panic into an unknown instruction.
 #[cfg(target_arch = "arm")]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {

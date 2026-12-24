@@ -7,7 +7,7 @@ use crate::uart::{self, Speed};
 use crate::{flash, pins, time};
 
 /// The longest packet of the link, without its kind: 1021 bytes of data and a header.
-pub const PACKET: usize = 1025;
+const PACKET: usize = 1025;
 
 const PATCH: u32 = 0x0C_6490;
 const PATCH_LENGTH: usize = 19_060;
@@ -186,9 +186,15 @@ impl Radio {
         uart::room() > PACKET
     }
 
-    pub fn send(&mut self, kind: u8, packet: &[u8]) {
+    fn send(&mut self, kind: u8, packet: &[u8]) {
         uart::push(&[kind]);
         uart::push(packet);
+    }
+
+    /// Part of a packet, after its kind. The caller has checked `can_send`.
+    #[inline]
+    pub fn send_byte(&mut self, byte: u8) {
+        uart::push(&[byte]);
     }
 
     pub fn is_idle(&self) -> bool {

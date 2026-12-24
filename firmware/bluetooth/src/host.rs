@@ -341,26 +341,32 @@ impl Host {
         act(link, &mut self.out.to(handle, route))
     }
 
-    /// The next packet for the radio, with its kind. To call until it returns nothing.
-    pub fn transmit(&mut self, packet: &mut [u8]) -> Option<(u8, usize)> {
+    /// Gives the next packet for the radio, if there is one: its kind, then its bytes.
+    /// To call until it returns false.
+    pub fn transmit(&mut self, mut send: impl FnMut(u8)) -> bool {
         if self.waiting.is_none()
-            && let Some(length) = self.out.commands.pop(packet)
+            && let Some(code) = self.out.commands.front()
         {
-            self.waiting = Some((u16::from_le_bytes([packet[0], packet[1]]), self.now));
-            return Some((hci::COMMAND, length));
+            self.waiting = Some((code, self.now));
+            send(hci::COMMAND);
+            self.out.commands.pop(send);
+            return true;
         }
         while self.out.room > 0
-            && let Some(length) = self.out.packets.pop(packet)
+            && let Some(header) = self.out.packets.front()
         {
-            let handle = u16::from_le_bytes([packet[0], packet[1]]) & 0xFFF;
             // The link may have ended while the packet waited.
-            if let Some(link) = self.links.iter_mut().find(|link| link.handle == Some(handle)) {
-                link.in_flight += 1;
-                self.out.room -= 1;
-                return Some((hci::ACL, length));
-            }
+            let Some(link) = self.links.iter_mut().find(|link| link.handle == Some(header & 0xFFF)) else {
+                self.out.packets.pop(|_| {});
+                continue;
+            };
+            link.in_flight += 1;
+            self.out.room -= 1;
+            send(hci::ACL);
+            self.out.packets.pop(send);
+            return true;
         }
-        None
+        false
     }
 
     /// To call regularly, with a clock in milliseconds.

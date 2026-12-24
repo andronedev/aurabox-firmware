@@ -16,7 +16,8 @@ use bluetooth::host::{LINKS, Notice};
 use bluetooth::{Address, App, Event, Host, LinkId, LinkKey, Settings};
 use board::cpu::{self, Interrupts};
 use board::leds::Leds;
-use board::radio::{self, PACKET, Radio};
+use board::radio::{self, Radio};
+use board::rescue::{self, Crash};
 use board::time::{self, Stopwatch};
 use board::{inputs, pins, sound};
 use display::{Brightness, Canvas, Color, Sm1640};
@@ -126,7 +127,6 @@ static SPEAKER: Global<Speaker> = Global::new(Speaker {
     is_lost: false,
 });
 static RADIO: Global<Radio> = Global::new(Radio::new());
-static PACKET_TO_SEND: Global<[u8; PACKET]> = Global::new([0; PACKET]);
 
 struct Screen {
     lines: Sm1640<Leds>,
@@ -153,10 +153,14 @@ impl Screen {
     }
 
     /// A number for what went wrong.
-    fn show_fault(&mut self, number: usize) {
+    fn show_number(&mut self, number: usize) {
         let mut canvas = Canvas::from_fn(|_, _| Color::Black);
         canvas.draw_digit(3, 2, number, Color::Red);
         self.show(Some((canvas, 7)));
+    }
+
+    fn show_fault(&mut self, number: usize) {
+        self.show_number(number);
         time::wait_ms(3_000);
     }
 
@@ -209,7 +213,7 @@ fn start_radio(
 }
 
 /// Writes the counters that have changed since `last`.
-fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32, last: &mut [u32; 11]) {
+fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32, last: &mut [u32; 12]) {
     let counters = speaker.player.counters();
     let (_, blocks) = output.counters();
     let (lost, skipped) = radio.faults();
@@ -225,6 +229,7 @@ fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32, 
         (Note::BlocksMissing, blocks),
         (Note::BytesLost, lost),
         (Note::BytesSkipped, skipped),
+        (Note::RadioStorms, cpu::storms()),
     ];
     for ((name, value), last) in now.into_iter().zip(last) {
         if value != *last {
@@ -251,7 +256,7 @@ fn act(action: Action, host: &mut Host, speaker: &mut Speaker) {
     }
 }
 
-fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, packet: &mut [u8; PACKET], screen: &mut Screen) {
+fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut Screen) {
     let mut output = Output::new();
     speaker.product.set_phones(saved::load());
     screen.show_start();
@@ -266,8 +271,9 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, packet: &mut [
     let (mut buttons_due, mut picture_due, mut measure_due, mut counters_due) = (now, now, now, now);
     let (mut last_held, mut end_since) = (0, None);
     let mut power = Power::On;
-    let (mut idle, mut written) = (0, [0; 11]);
+    let (mut idle, mut written) = (0, [0; 12]);
     loop {
+        rescue::alive();
         let now = time::now();
         let mut is_busy = false;
         while radio.receive(|kind, packet| host.receive(kind, packet, &mut *speaker)) {
@@ -318,11 +324,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, packet: &mut [
         speaker.player.set_volume(speaker.product.volume());
         output.fill(&mut speaker.player);
 
-        while has_radio
-            && radio.can_send()
-            && let Some((kind, length)) = host.transmit(packet)
-        {
-            radio.send(kind, &packet[..length]);
+        while has_radio && radio.can_send() && host.transmit(|byte| radio.send_byte(byte)) {
             is_busy = true;
         }
         if core::mem::take(&mut speaker.is_lost) {
@@ -400,26 +402,63 @@ extern "C" fn main() {
     let registers = cpu::Registers::save();
     let interrupts = Interrupts::install();
     cpu::enable_caches();
+    log::start();
+    let mut screen = Screen { lines: Sm1640::new(Leds::claim()), shown: None };
+    if interrupts.start() {
+        if let Some(crash) = rescue::guard(program, &mut screen, code()) {
+            interrupts.stop();
+            clean_up(&crash);
+        }
+    } else {
+        note(Note::NoTick, 0);
+    }
+    note(Note::StackLeft, stack_left());
+    note(Note::Ended, 0);
+    interrupts.stop();
+    cpu::disable_caches();
+    registers.restore();
+    interrupts.give_back();
+}
+
+extern "C" fn program(screen: &mut Screen) {
     pins::set_main_power(true);
     pins::set_amplifier(false);
-    let mut screen = Screen { lines: Sm1640::new(Leds::claim()), shown: None };
-    interrupts.start();
-
-    log::start();
     for value in sound::state() {
         note(Note::SoundRegister, value);
     }
     for bits in board::silence_microphone() {
         note(Note::MicrophoneBefore, bits);
     }
-    // SAFETY: the entry point, which runs once.
-    let (host, speaker, radio, packet) = unsafe { (HOST.take(), SPEAKER.take(), RADIO.take(), PACKET_TO_SEND.take()) };
-    run(host, speaker, radio, packet, &mut screen);
-    note(Note::StackLeft, stack_left());
-    note(Note::Ended, 0);
+    // SAFETY: called once.
+    let (host, speaker, radio) = unsafe { (HOST.take(), SPEAKER.take(), RADIO.take()) };
+    run(host, speaker, radio, screen);
+}
 
-    interrupts.stop();
-    cpu::disable_caches();
-    registers.restore();
-    interrupts.give_back();
+/// Tells what happened, silent and with the radio off. The tick is stopped. Not inlined:
+/// `main` stays on the stack under everything else.
+#[inline(never)]
+fn clean_up(crash: &Crash) {
+    pins::set_amplifier(false);
+    pins::set_radio(false);
+    note(Note::Crash, crash.cause as u32);
+    note(Note::CrashPlace, crash.place);
+    for place in crash.trail.into_iter().filter(|&place| place != 0) {
+        note(Note::CrashTrail, place);
+    }
+    let mut screen = Screen { lines: Sm1640::new(Leds::claim()), shown: None };
+    screen.show_number(5);
+    time::delay_ms(3_000);
+    screen.show(None);
+    pins::set_main_power(false);
+}
+
+/// Where the instructions of the program are.
+fn code() -> core::ops::Range<u32> {
+    unsafe extern "C" {
+        #[link_name = "code_start"]
+        static START: u32;
+        #[link_name = "code_end"]
+        static END: u32;
+    }
+    &raw const START as u32..&raw const END as u32
 }

@@ -48,8 +48,16 @@ pub enum Note {
     BlocksMissing,
     BytesLost,
     BytesSkipped,
+    /// Times the interrupt of the radio never ended.
+    RadioStorms,
     AnswersWithMainPower,
     AnswersWithoutMainPower,
+    /// The interrupts do not work: nothing was tried.
+    NoTick,
+    /// See `board::rescue`.
+    Crash,
+    CrashPlace,
+    CrashTrail,
     /// In bytes, never used.
     StackLeft,
     Ended,

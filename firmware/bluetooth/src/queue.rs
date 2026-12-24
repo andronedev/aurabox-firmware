@@ -32,22 +32,27 @@ impl<const N: usize> Queue<N> {
         true
     }
 
-    /// Copies the next packet out; a packet larger than `out` is dropped.
-    pub fn pop(&mut self, out: &mut [u8]) -> Option<usize> {
-        if self.used == 0 {
-            return None;
-        }
+    fn number(&self, place: usize) -> u16 {
         let at = |i: usize| self.bytes[(self.start + i) % N];
-        let length = usize::from(u16::from_le_bytes([at(0), at(1)]));
-        let fits = length <= out.len();
-        if fits {
-            for (i, byte) in out[..length].iter_mut().enumerate() {
-                *byte = at(2 + i);
-            }
+        u16::from_le_bytes([at(place), at(place + 1)])
+    }
+
+    /// The number the next packet starts with.
+    pub fn front(&self) -> Option<u16> {
+        (self.used > 0).then(|| self.number(2))
+    }
+
+    /// Takes the next packet out, byte by byte.
+    pub fn pop(&mut self, mut take: impl FnMut(u8)) {
+        if self.used == 0 {
+            return;
+        }
+        let length = usize::from(self.number(0));
+        for i in 0..length {
+            take(self.bytes[(self.start + 2 + i) % N]);
         }
         self.start = (self.start + 2 + length) % N;
         self.used -= 2 + length;
-        fits.then_some(length)
     }
 }
 
@@ -58,16 +63,19 @@ mod tests {
     #[test]
     fn packets_come_out_whole_and_in_order() {
         let mut queue = Queue::<16>::new();
-        let mut out = [0; 16];
+        let pop = |queue: &mut Queue<16>| {
+            let mut out = Vec::new();
+            queue.pop(|byte| out.push(byte));
+            out
+        };
         for round in 0..50u8 {
             assert!(queue.push(4, [round, 1, 2, 3]));
             assert!(queue.push(2, [round, 9]));
             assert!(!queue.push(8, [0; 8]), "no room left for this one");
-            assert_eq!(queue.pop(&mut out), Some(4));
-            assert_eq!(out[..4], [round, 1, 2, 3]);
-            assert_eq!(queue.pop(&mut out), Some(2));
-            assert_eq!(out[..2], [round, 9]);
-            assert_eq!(queue.pop(&mut out), None);
+            assert_eq!(queue.front(), Some(u16::from_le_bytes([round, 1])));
+            assert_eq!(pop(&mut queue), [round, 1, 2, 3]);
+            assert_eq!(pop(&mut queue), [round, 9]);
+            assert_eq!((queue.front(), pop(&mut queue)), (None, vec![]));
         }
     }
 }

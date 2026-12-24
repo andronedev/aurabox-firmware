@@ -8,7 +8,7 @@ estimates.
 import struct
 from collections import deque
 
-from unicorn import (UC_ARCH_ARM, UC_HOOK_MEM_INVALID, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_ARM, Uc, UcError)
+from unicorn import (UC_ARCH_ARM, UC_ERR_INSN_INVALID, UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_ARM, Uc, UcError)
 from unicorn.arm_const import *
 
 PER_US = 60  # instructions in a microsecond: 120 MHz, two cycles each
@@ -100,9 +100,9 @@ class Chip:
         mu.mem_map(0, 0x8000)
         mu.mem_map(0x800000, 0x28000)
         mu.mem_map(0x400000, 0x100000)
-        for vector, target in ((0x18, 0x800018), (0x1C, 0x80001C)):  # as in the ROM
+        for vector in range(4, 0x20, 4):  # as in the ROM
             mu.mem_write(vector, struct.pack("<I", 0xE59FF070))
-            mu.mem_write(vector + 0x78, struct.pack("<I", target))
+            mu.mem_write(vector + 0x78, struct.pack("<I", 0x800000 + vector))
         mu.mem_write(0x800020, DIRT)  # memory is never clean
         mu.mem_write(address, program)
         mu.hook_add(UC_HOOK_MEM_READ, self.on_read, begin=0x400000, end=0x4FFFFF)
@@ -110,6 +110,8 @@ class Chip:
         mu.hook_add(UC_HOOK_MEM_READ, self.on_buffer_read, begin=RECEIVE_BUFFER, end=RECEIVE_BUFFER + 127)
         mu.hook_add(UC_HOOK_MEM_WRITE, self.on_sound_write, begin=SOUND_BUFFER, end=SOUND_BUFFER + 511)
         mu.hook_add(UC_HOOK_MEM_INVALID, self.on_invalid)
+        mu.hook_add(UC_HOOK_INTR, self.on_exception)
+        self.exception = None
         mu.reg_write(UC_ARM_REG_CPSR, 0xD3)
         mu.reg_write(UC_ARM_REG_SP, STACK)
         mu.reg_write(UC_ARM_REG_LR, RETURN)
@@ -188,6 +190,21 @@ class Chip:
             if self.flash_command[0] not in (3, 0x9F): self.wrong(f"flash command {self.flash_command[0]:#x}")
         elif address == SOUND and value & ~old & 2: self.play_place = 0
 
+    def on_exception(self, uc, number, _):
+        self.exception = number
+        uc.emu_stop()
+
+    def raise_exception(self):
+        """What the processor does by itself after a bad instruction or address."""
+        number, self.exception = self.exception, None
+        if number not in (1, 3, 4): return self.wrong(f"exception {number}")
+        cpsr = self.mu.reg_read(UC_ARM_REG_CPSR)
+        mode, vector, after = {1: (0x1B, 0x04, 2 if cpsr & 0x20 else 4), 3: (0x17, 0x0C, 4), 4: (0x17, 0x10, 8)}[number]
+        self.mu.reg_write(UC_ARM_REG_CPSR, cpsr & ~0x3F | 0x80 | mode)
+        self.mu.reg_write(UC_ARM_REG_SPSR, cpsr)
+        self.mu.reg_write(UC_ARM_REG_LR, (self.pc & ~1) + after)
+        self.pc = vector
+
     def on_invalid(self, uc, access, address, size, value, _):
         self.wrong(f"access to {address:#x}")
         return False
@@ -222,6 +239,11 @@ class Chip:
             try:
                 self.mu.emu_start(self.pc, RETURN, count=SLICE)
             except UcError as e:
+                self.exception = None
+                if e.errno == UC_ERR_INSN_INVALID:
+                    self.exception, self.pc = 1, self.mu.reg_read(UC_ARM_REG_PC)
+                    self.raise_exception()
+                    continue
                 self.wrong(f"stopped: {e}")
                 self.finished = True
                 return
@@ -231,6 +253,7 @@ class Chip:
             pc = self.mu.reg_read(UC_ARM_REG_PC)
             self.pc = pc | thumb
             if pc == RETURN: self.finished = True; return
+            if self.exception is not None: self.raise_exception(); continue
             if not thumb and struct.unpack("<I", self.mu.mem_read(pc - 4, 4))[0] & 0xFFFF0FFF == WAIT & 0xFFFF0FFF:
                 # Asleep: straight to the next event.
                 self.now += 2

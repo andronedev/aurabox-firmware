@@ -5,7 +5,9 @@ from pathlib import Path
 LOG, LOG_SIZE = 0x800800, 0x0E00
 SAVED, SAVED_SIZE = 0x803E00, 0xC0
 SOURCE = Path(__file__).parent.parent / "firmware/ram/src/bin/speaker/log.rs"
-FAULTS = {"RadioFault": ("silent", "no patch in the flash"), "SoundFault": (None, "opening", "changing rate")}
+FAULTS = {"RadioFault": ("silent", "no patch in the flash"), "SoundFault": (None, "opening", "changing rate"),
+          "Crash": (None, "unknown instruction", "no code there", "no memory there", "hung")}
+HEXADECIMAL = ("SoundRegister", "RadioPort", "RadioVersion", "MicrophoneBefore", "CrashPlace", "CrashTrail")
 
 
 def names():
@@ -26,7 +28,7 @@ def show(entries):
     """One line per moment."""
     lines, last = [], None
     for time, name, value in entries:
-        text = f"{name} {value:#x}" if name in ("SoundRegister", "RadioPort", "RadioVersion", "MicrophoneBefore") else f"{name} {value}"
+        text = f"{name} {value:#x}" if name in HEXADECIMAL else f"{name} {value}"
         if name in FAULTS: text = f"{name}: {FAULTS[name][value]}"
         if time == last: lines[-1] += f", {text}"
         else: lines.append(f"{time / 100:8.2f} s  {text}")

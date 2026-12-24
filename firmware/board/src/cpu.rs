@@ -4,7 +4,8 @@
 use core::arch::{asm, global_asm};
 
 use crate::registers::{GATES, clear, read, set, write};
-use crate::{sound, time, uart};
+use crate::shared::Shared;
+use crate::{rescue, sound, time, uart};
 
 /// The original firmware leaves the caches off before USB boot, which makes code
 /// in RAM several times slower. The data cache would need the memory map.
@@ -112,6 +113,9 @@ const SYSTEM_LINE: u32 = 1 << 10;
 const UART_LINE: u32 = 1 << 2;
 
 /// The boot ROM sends exceptions to the RAM: these words are branches.
+const UNKNOWN_VECTOR: *mut u32 = 0x80_0004 as *mut u32;
+const NO_CODE_VECTOR: *mut u32 = 0x80_000C as *mut u32;
+const NO_MEMORY_VECTOR: *mut u32 = 0x80_0010 as *mut u32;
 const NORMAL_VECTOR: *mut u32 = 0x80_0018 as *mut u32;
 const FAST_VECTOR: *mut u32 = 0x80_001C as *mut u32;
 
@@ -124,7 +128,13 @@ global_asm!(
     "sub lr, lr, #4",
     "push {{r0-r3, r12, lr}}",
     "bl {normal}",
-    "ldm sp!, {{r0-r3, r12, pc}}^",
+    "cmp r0, #0",
+    "ldmeq sp!, {{r0-r3, r12, pc}}^",
+    // The program hangs: does not go back to it.
+    "ldr r1, [sp, #20]",
+    "add sp, sp, #24",
+    "mov r0, #4",
+    "b abandon",
     "fast_interrupt:",
     "sub lr, lr, #4",
     "push {{r0-r3, r12, lr}}",
@@ -167,17 +177,35 @@ unsafe extern "C" {
     fn set_interrupt_stacks(normal: *const u32, fast: *const u32);
 }
 
-/// Every half millisecond.
-extern "C" fn normal_interrupt() {
+/// Interrupts of the radio since the last tick, and times there were too many.
+static IN_A_ROW: Shared<u32> = Shared::new(0);
+static STORMS: Shared<u32> = Shared::new(0);
+/// In half a millisecond the radio cannot send more than a few messages.
+const STORM: u32 = 500;
+
+/// Every half millisecond. Returns whether to abandon the program.
+extern "C" fn normal_interrupt() -> u32 {
     if time::take_tick() {
+        IN_A_ROW.set(0);
         sound::feed();
         uart::tick();
     }
+    rescue::is_hung().into()
 }
 
-/// The radio has sent something.
+/// The radio has sent something. If this never ends, the tick goes on alone.
 extern "C" fn fast_interrupt() {
+    IN_A_ROW.add(1);
+    if IN_A_ROW.get() > STORM {
+        listen_to_uart(false);
+        STORMS.add(1);
+    }
     uart::receive();
+}
+
+/// Times the interrupt of the radio had to be given up.
+pub fn storms() -> u32 {
+    STORMS.get()
 }
 
 const NORMAL_OFF: u32 = 0x80;
@@ -236,6 +264,9 @@ impl Interrupts {
         // SAFETY: the vectors belong to the program that runs, and both stacks are
         // reserved above. The addresses are only taken, never read.
         unsafe {
+            UNKNOWN_VECTOR.write_volatile(branch(UNKNOWN_VECTOR, &raw const rescue::UNKNOWN_INSTRUCTION));
+            NO_CODE_VECTOR.write_volatile(branch(NO_CODE_VECTOR, &raw const rescue::NO_CODE));
+            NO_MEMORY_VECTOR.write_volatile(branch(NO_MEMORY_VECTOR, &raw const rescue::NO_MEMORY));
             NORMAL_VECTOR.write_volatile(branch(NORMAL_VECTOR, &raw const NORMAL_ENTRY));
             FAST_VECTOR.write_volatile(branch(FAST_VECTOR, &raw const FAST_ENTRY));
             set_interrupt_stacks(&raw const NORMAL_STACK, &raw const FAST_STACK);
@@ -243,11 +274,13 @@ impl Interrupts {
         old
     }
 
-    /// Starts the tick, which everything else counts on.
-    pub fn start(&self) {
+    /// Starts the tick, which everything else counts on: returns whether it works.
+    pub fn start(&self) -> bool {
+        const TRIES: u32 = 4_000_000;
         time::start_tick();
         write(NORMAL, SYSTEM_LINE);
         mask(NORMAL_OFF | FAST_OFF, 0);
+        (0..TRIES).any(|_| time::now() > 1)
     }
 
     /// To call before the caches are off. Interrupts stay masked.
