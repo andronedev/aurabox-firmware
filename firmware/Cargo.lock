@@ -7,8 +7,13 @@ name = "display"
 version = "0.1.0"
 
 [[package]]
-name = "ram-demo"
+name = "ram"
 version = "0.1.0"
 dependencies = [
  "display",
+ "sensors",
 ]
+
+[[package]]
+name = "sensors"
+version = "0.1.0"

@@ -81,3 +81,21 @@ fn each_colour_lights_its_own_leds() {
         assert_eq!(lit(&Canvas::from_fn(|_, _| color).frame(), 4, 7), leds, "{color:?}");
     }
 }
+
+#[test]
+fn a_digit_stays_in_its_place_and_inside_the_screen() {
+    let drawn = |x, y, digit| {
+        let mut canvas = Canvas::from_fn(|_, _| Color::Black);
+        canvas.draw_digit(x, y, digit, Color::White);
+        canvas
+    };
+    let seven = Canvas::from_drawing(
+        [
+            b"..........", b".###......", b"...#......", b"..#.......", b"..#.......",
+            b"..#.......", b"..........", b"..........", b"..........", b"..........",
+        ],
+        Color::White,
+    );
+    assert_eq!(drawn(1, 1, 7), seven);
+    drawn(9, 9, 8);
+}

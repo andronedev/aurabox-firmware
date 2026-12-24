@@ -1,13 +1,23 @@
 [package]
-name = "ram-demo"
+name = "ram"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[lib]
+test = false
+bench = false
+
 [[bin]]
-name = "ram-demo"
+name = "screen"
+test = false
+bench = false
+
+[[bin]]
+name = "inputs"
 test = false
 bench = false
 
 [dependencies]
 display = { path = "../display" }
+sensors = { path = "../sensors" }

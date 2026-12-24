@@ -20,6 +20,19 @@ pub enum Color {
     White = 0b111,
 }
 
+const DIGITS: [[u8; 5]; 10] = [
+    [0b111, 0b101, 0b101, 0b101, 0b111],
+    [0b010, 0b110, 0b010, 0b010, 0b111],
+    [0b111, 0b001, 0b111, 0b100, 0b111],
+    [0b111, 0b001, 0b111, 0b001, 0b111],
+    [0b101, 0b101, 0b111, 0b001, 0b001],
+    [0b111, 0b100, 0b111, 0b001, 0b111],
+    [0b111, 0b100, 0b111, 0b101, 0b111],
+    [0b111, 0b001, 0b010, 0b010, 0b010],
+    [0b111, 0b101, 0b111, 0b101, 0b111],
+    [0b111, 0b101, 0b111, 0b001, 0b111],
+];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Canvas([[Color; SIZE]; SIZE]);
 
@@ -32,6 +45,24 @@ impl Canvas {
             }
         }
         canvas
+    }
+
+    /// Nothing happens outside of the screen.
+    pub fn set(&mut self, x: usize, y: usize, color: Color) {
+        if let Some(pixel) = self.0.get_mut(y).and_then(|row| row.get_mut(x)) {
+            *pixel = color;
+        }
+    }
+
+    /// A digit 3 pixels wide and 5 high, from its top left corner.
+    pub fn draw_digit(&mut self, x: usize, y: usize, digit: usize, color: Color) {
+        for (dy, row) in DIGITS[digit].into_iter().enumerate() {
+            for dx in 0..3 {
+                if row >> (2 - dx) & 1 == 1 {
+                    self.set(x + dx, y + dy, color);
+                }
+            }
+        }
     }
 
     /// One text line per row; every `#` takes `color`.

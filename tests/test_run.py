@@ -47,4 +47,6 @@ run_ram.LATE = 3
 try: run_ram.run(bf.Loader(Dead(60), 3, 0x82), program, 1)
 except RuntimeError as e: print("caught:", e)
 else: raise SystemExit("not caught")
+report = struct.pack("<9I", 1640, 1660, 1650, 4090, 4110, 4100, 1, 0, 2) + bytes([16, 20])
+run_ram.show_inputs(report.ljust(256, b"\0"))
 print("all tests passed")

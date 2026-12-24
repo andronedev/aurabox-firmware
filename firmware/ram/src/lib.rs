@@ -1,8 +1,12 @@
-//! Registers of the Anyka AK1052C, read from the boot ROM and the original stage 1.
+//! What the RAM programs share: the registers of the Anyka AK1052C, read from the
+//! boot ROM and the original firmware.
+#![no_std]
+
 use core::arch::asm;
 use core::ptr::{read_volatile, write_volatile};
 
 use display::{CHIPS, Lines};
+use sensors::{BUTTONS, Button};
 
 const TIMER: usize = 0x40_0018;
 const TIMER_MHZ: u32 = 26;
@@ -26,6 +30,9 @@ const DATA_1_B: u32 = 48 - 32;
 const DATA_2_A: u32 = 1;
 const DATA_A: u32 = 1 << DATA_2_A;
 const DATA_B: u32 = 1 << DATA_0_B | 1 << DATA_1_B;
+
+/// Free for a program to leave its results in, for `tools/run_ram.py`.
+pub const REPORT: usize = 0x80_FF00;
 
 fn modify(address: usize, clear: u32, set: u32) {
     // SAFETY: only called with the register addresses above, by the single thread that runs here.
@@ -68,6 +75,64 @@ pub fn set_main_power(on: bool) {
     modify(PINMUX_B, 0b11 << 27, 0);
     if on { modify(BANKS[1].output, 0, PIN) } else { modify(BANKS[1].output, PIN, 0) }
     modify(BANKS[1].input, PIN, 0);
+}
+
+fn read(address: usize) -> u32 {
+    // SAFETY: only called with register addresses, which can be read freely.
+    unsafe { read_volatile(address as *const u32) }
+}
+
+const PINS_19_AND_42: usize = 0x40_0098;
+const PINS_20_21_AND_24: usize = 0x40_009C;
+const PINS_0_TO_31: usize = 0x40_00BC;
+
+/// High when the box is plugged in, as the original firmware reads it (`0x803510`).
+pub fn plugged_in() -> bool {
+    read(PINS_19_AND_42) >> 23 & 1 == 1
+}
+
+/// One bit per button, in the order of `BUTTONS`. USB boot has already made them inputs.
+pub fn pressed_buttons() -> u8 {
+    let is_pressed = |button: Button| {
+        let bank = if button.gpio == 20 { PINS_20_21_AND_24 } else { PINS_0_TO_31 };
+        (read(bank) >> button.gpio & 1 == 1) == button.pressed
+    };
+    BUTTONS.iter().enumerate().fold(0, |mask, (i, button)| mask | u8::from(is_pressed(*button)) << i)
+}
+
+const CONVERTER_POWER: usize = 0x40_0008;
+const CONVERTER_START: usize = 0x40_0064;
+const CONVERTER_RESULT: usize = 0x40_0070;
+const CONVERTER_INPUTS: usize = 0x40_0094;
+const CONVERTER_DONE: u32 = 1 << 30;
+
+/// The slow converter of the battery and the thermistor. It is not the one of the
+/// microphone, which no program here may touch. USB boot has already set it up
+/// (application `0x8B0354`).
+fn convert(input: u32) -> u32 {
+    modify(CONVERTER_POWER, 0, 1 << 3);
+    modify(CONVERTER_INPUTS, 1, input);
+    modify(CONVERTER_START, 0, 1 << 10);
+    for _ in 0..0x1_0000 {
+        if read(CONVERTER_RESULT) & CONVERTER_DONE != 0 {
+            break;
+        }
+    }
+    modify(CONVERTER_RESULT, CONVERTER_DONE, 0);
+    let result = read(CONVERTER_RESULT);
+    modify(CONVERTER_INPUTS, input, 1);
+    modify(CONVERTER_POWER, 1 << 3, 0);
+    result
+}
+
+/// As the original stage 1 does in `0x8033F4`.
+pub fn battery_mv() -> u32 {
+    (convert(0x142) >> 10 & 0x3FF) * 4_500 >> 10
+}
+
+/// As the original stage 1 does in `0x803450`.
+pub fn thermistor_mv() -> u32 {
+    (convert(0x20) & 0x3FF) * 3_300 >> 10
 }
 
 /// How many times a pin register can be written in a millisecond.
@@ -209,4 +274,9 @@ impl Lines for Leds {
         write_b(self.others_b | CLOCK_B | DATA_B);
         spin(self.hold);
     }
+}
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    loop {}
 }

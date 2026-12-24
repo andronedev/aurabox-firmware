@@ -54,7 +54,8 @@ On mains the box never goes below standby. The home's "off" is standby.
 | Crate | Role | Runs on |
 |---|---|---|
 | `display` | canvas, SM1640 protocol | tested on the Mac |
-| `ram-demo` | first light, from RAM | the box |
+| `sensors` | temperature, battery scale, button debounce | tested on the Mac |
+| `ram` | programs run from RAM: `screen`, `inputs`, and the registers they share | the box |
 | later: `hal`, `bluetooth`, `audio`, `link`, `app` | registers; host stack (L2CAP, SDP, AVDTP, AVRCP); decoders and mixer; home protocol; the product | logic tested on the Mac, only `hal` needs the box |
 
 Two rules keep the microphone off: no hands-free profile in `bluetooth`, and no function in `hal` that can start the recording converters.
@@ -63,7 +64,7 @@ Two rules keep the microphone off: no hands-free profile in `bluetooth`, and no 
 
 | # | Step | Writes the flash |
 |---|---|---|
-| 1 | Screen from RAM | no |
+| 1 | Screen from RAM: done | no |
 | 2 | Buttons, temperature, battery, charging, power latch from RAM | no |
 | 3 | Bluetooth controller from RAM: version, features, data rate | no |
 | 4 | Sound from RAM: amplifier, converter | no |

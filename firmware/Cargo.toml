@@ -1,6 +1,6 @@
 [workspace]
-members = ["display", "ram-demo"]
-default-members = ["display"]
+members = ["display", "ram", "sensors"]
+default-members = ["display", "sensors"]
 resolver = "3"
 
 [workspace.package]

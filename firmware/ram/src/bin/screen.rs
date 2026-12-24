@@ -3,10 +3,8 @@
 #![no_std]
 #![no_main]
 
-mod board;
-
-use board::{Leds, delay_ms, set_instruction_cache, set_main_power};
 use display::{Brightness, Canvas, Color, SIZE, Sm1640};
+use ram::{Leds, delay_ms, set_instruction_cache, set_main_power};
 
 const FULL: Brightness = Brightness::new(7);
 const RAINBOW: [Color; 6] = [Color::Red, Color::Yellow, Color::Green, Color::Cyan, Color::Blue, Color::Magenta];
@@ -75,9 +73,4 @@ extern "C" fn entry() {
     screen.off();
     set_main_power(false);
     set_instruction_cache(false);
-}
-
-#[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
 }

@@ -4,10 +4,12 @@
 set -e
 cd "$(dirname "$0")"
 cargo test --quiet
-RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Clink-arg=-T$PWD/ram-demo/link.ld -Dwarnings" \
+RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Clink-arg=-T$PWD/ram/link.ld -Dwarnings" \
     cargo build --quiet --release -Zbuild-std=core -Zbuild-std-features=compiler-builtins-mem \
-    --target armv5te-none-eabi -p ram-demo
+    --target armv5te-none-eabi -p ram
 llvm="$(brew --prefix llvm@14 2>/dev/null)/bin"
 [ -x "$llvm/llvm-objcopy" ] || llvm="$(brew --prefix llvm)/bin"
-"$llvm/llvm-objcopy" -O binary target/armv5te-none-eabi/release/ram-demo target/ram-demo.bin
-ls -l target/ram-demo.bin
+for program in screen inputs; do
+    "$llvm/llvm-objcopy" -O binary target/armv5te-none-eabi/release/$program target/$program.bin
+    ls -l target/$program.bin
+done
