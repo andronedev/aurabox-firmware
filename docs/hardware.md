@@ -72,7 +72,7 @@ A pin write takes about 430 ns at the USB boot clock (2,240 per ms), and 2,368 p
 | 15 | fast mode: processor at PLL / (A + 1), 120 MHz in USB boot. Works on the box |
 | 20:17 | A (1 in USB boot). Without fast mode the processor gets half of PLL / (A + 1), 60 MHz in USB boot |
 
-The original application starts with `0x8B6980(228 MHz)`: N = 12, A = 0, so 114 MHz without fast mode. Tried once from RAM on 2026-12-24: the two scenes were shown, but the tool then stopped on a USB pipe error before reading the speeds. Cause not known: the clock change, or the tool speaking to the box while the program ran. `ram-demo` no longer changes the clock and the tool now waits for the program to end.
+The original application starts with `0x8B6980(228 MHz)`: N = 12, A = 0, so 114 MHz without fast mode. Tried once from RAM on 2026-12-24: the two scenes were shown, but the tool then stopped on a USB pipe error before reading the speeds. Cause not known: the clock change, or the tool speaking to the box while the program ran. The RAM programs no longer change the clock and the tool now waits for the program to end.
 
 ## Inputs
 
