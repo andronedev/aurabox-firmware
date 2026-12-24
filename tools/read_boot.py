@@ -50,12 +50,11 @@ def copy(box, out):
         b = b"".join(box.memory(base + o, CHUNK) for o in range(0, size, CHUNK))
         path = out / f"{name}-{base:08x}.bin"
         path.write_bytes(a)
-        if "SUDO_UID" in os.environ:
-            os.chown(path, int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"]))
+        give_to_user(path)
         print(f"{name}: {size} bytes saved, two reads {'identical' if a == b else 'DIFFERENT'}", flush=True)
 
 
-def main():
+def connect():
     be = lb.get_backend(find_library=lambda _: "/opt/homebrew/lib/libusb-1.0.dylib")
     dev = usb.core.find(idVendor=VID, idProduct=PID, backend=be)
     if dev is None:
@@ -66,6 +65,16 @@ def main():
         sys.exit(f"macOS keeps the device: {e}")
     time.sleep(1)
     usb.util.claim_interface(dev, 0)
+    return dev
+
+
+def give_to_user(path):
+    if "SUDO_UID" in os.environ:
+        os.chown(path, int(os.environ["SUDO_UID"]), int(os.environ["SUDO_GID"]))
+
+
+def main():
+    dev = connect()
     try:
         copy(Box(dev, 0x03, 0x82), OUT)
     except (RuntimeError, usb.core.USBError) as e:

@@ -9,7 +9,7 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 | Control over Bluetooth | works |
 | USB boot mode, box closed | works |
 | Copy of the boot ROM and stage 1 | done |
-| Full flash backup | next |
+| Full flash backup | tool ready, to run on the box |
 | Restore test with the original firmware | to do |
 | Custom firmware | not started |
 
@@ -29,4 +29,11 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 
 ## Tools
 
-`tools/read_boot.py` copies the boot ROM and the start of RAM. It only reads. It needs pyusb and libusb, and administrator rights on macOS.
+Both need pyusb and libusb, and administrator rights on macOS. Neither writes to the flash.
+
+| Tool | Does |
+|---|---|
+| `tools/read_boot.py` | copies the boot ROM and the start of RAM; run it first |
+| `tools/backup_flash.py` | copies the whole flash twice and compares |
+| `tools/build.sh` | rebuilds `flash_reader.bin`, the RAM program of the backup |
+| `tests/test_backup.py` | runs the backup against a simulated box |

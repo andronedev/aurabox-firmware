@@ -24,4 +24,22 @@ Rule: two identical reads of the whole flash, copied to several places, before a
 
 The stage 1 header declares the flash as JEDEC `C8 40 16`, `0x400000` bytes (4 MB), 256-byte pages. The 2015 certification sample carried a 2 MB part, so size reads from this header, not from the photo.
 
-The flash itself is not copied yet.
+## Full flash backup
+
+Not run on the box yet; passes on a simulated one (`python3 tests/test_backup.py`).
+
+The boot ROM has no command to read the flash, only memory. `tools/backup_flash.py` therefore puts a 720-byte program (`tools/flash_reader.c`) in RAM at `0x80C000`, runs it for each 32 KB block, and reads the block back from RAM at `0x818000`. The program knows two flash commands, `9F` (identifier) and `03` (read). Nothing is written to the flash, and switching off erases the program.
+
+It stops at the first doubt: program not intact in RAM, flash not starting with `SUPERNNC` or not matching the stage 1 copied earlier, transfer checksum wrong. A backup counts only when both full reads are identical.
+
+Read from the ROM and stage 1 code:
+
+| Fact | Where |
+|---|---|
+| Flash controller at `0x4A0000`: control `+0`, status `+4` (bit 8 done), count `+C`, DMA `+10` `+14`, transmit `+18`, receive `+1C` | ROM `0xD34`-`0xFC8`, stage 1 `0x800EB4`-`0x800FDC` |
+| The original driver can leave DMA selected in `+14`; clear it before reading by hand | stage 1 `0x800F7A` |
+| The original firmware enters USB boot itself: turns off caches and MMU, sets the stack to `0x826F00`, jumps to ROM `0xFCC` | stage 1 `0x80180C` |
+| A command sent while a program runs is lost: the ROM clears the USB packet again when the program returns | ROM `0x1CA0` |
+| Free RAM used by the tool: `0x80C000`-`0x80C840` and `0x818000`-`0x820000` | outside the ROM's stack |
+
+Since the original firmware makes the jump, a firmware that no longer starts may not offer USB boot by button. Whether the ROM falls back to it by itself when the flash is invalid is the next thing to settle before any write: the ROM code tries SPI, then SD, then USB, which suggests it does.
