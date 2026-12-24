@@ -21,7 +21,7 @@ from chip import STACK, START, Chip
 ROOT = Path(__file__).parent.parent
 PROGRAM = ROOT / "firmware/target/speaker.bin"
 ENTRY = 0x804040
-LIMIT = 400  # seconds; a test takes about ten on a computer at rest
+LIMIT = 100  # seconds; a test takes about ten on a computer at rest
 MEMORY_END = 0x825700
 PATCH, PATCH_LENGTH, CONFIG, ADDRESS = 0xC6490, 19060, 0xC6450, 0x1C05F4
 
@@ -317,7 +317,7 @@ async def test_music_in_aac_at_48_khz(world):
 
 async def test_lost_packets_do_not_click(world):
     connection = await world.connect()
-    await world.play(connection, encode_aac(44100, 4, 440), lost={60, 90, 91})
+    await world.play(connection, encode_aac(44100, 8, 440), lost={60, 90, 91})
     await world.wait(3_000)
     last = 0
     for t, _, _, amplifier, block in world.chip.heard:
@@ -326,7 +326,7 @@ async def test_lost_packets_do_not_click(world):
             assert step < 130, f"a jump of {step} at {t / 1e6:.3f} s"
         last = block[-1]
     values = await world.end()
-    assert (values["Missing"], values.get("Damaged", 0), values.get("Gaps", 0)) == (3, 0, 0), values
+    assert (values["Missing"], values.get("Damaged", 0), values.get("Gaps", 0)) == (3, 0, 0) and values.get("BlocksMissing", 0) < 5, values
 
 
 async def test_standby_and_music_wakes_it(world):
@@ -445,21 +445,24 @@ async def attempt(name, test):
         return 1
 
 
-def main(part):
-    names = [name[5:] for name in globals() if name.startswith("test_") and part in name]
-    if len(names) == 1:
-        logging.disable(logging.CRITICAL)
-        try: code = asyncio.run(asyncio.wait_for(attempt(names[0], globals()["test_" + names[0]]), LIMIT))
-        except TimeoutError: code = print(f"FAIL {names[0]}: not finished after {LIMIT} s") or 1
-        sys.stdout.flush()
-        os._exit(code)
-    # Each in its own process: an emulated box fills a core.
+def run_alone(name):
+    logging.disable(logging.CRITICAL)
+    try: code = asyncio.run(asyncio.wait_for(attempt(name, globals()["test_" + name]), LIMIT))
+    except TimeoutError: code = print(f"FAIL {name}: not finished after {LIMIT} s") or 1
+    sys.stdout.flush()
+    os._exit(code)
+
+
+def run_all(part):
+    """Each in its own process: an emulated box fills a core."""
     def run(name):
-        done = subprocess.run([sys.executable, __file__, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        done = subprocess.run([sys.executable, __file__, "--alone", name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         print(done.stdout, end="", flush=True)
         return done.returncode
+    names = [name[5:] for name in globals() if name.startswith("test_") and part in name]
     with ThreadPoolExecutor(3) as pool: sys.exit(any(list(pool.map(run, names))))
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "")
+    if sys.argv[1:2] == ["--alone"]: run_alone(sys.argv[2])
+    run_all(sys.argv[1] if len(sys.argv) > 1 else "")

@@ -42,6 +42,7 @@ static LAST: Shared<i16> = Shared::new(0);
 /// Blocks given to the converter, and those that had to be made up.
 static GIVEN: Shared<u32> = Shared::new(0);
 static MISSING: Shared<u32> = Shared::new(0);
+static IS_HEARD: Shared<bool> = Shared::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -90,7 +91,7 @@ pub(crate) fn feed() {
     }
     let mut place = PLACE.get();
     for _ in level()..BLOCKS - 1 {
-        if SAMPLES.is_empty() {
+        if SAMPLES.is_empty() && IS_HEARD.get() {
             MISSING.add(1);
         }
         let mut last = LAST.get();
@@ -166,6 +167,7 @@ impl Sound {
 
     pub fn set_amplifier(&self, on: bool) {
         pins::set_amplifier(on);
+        IS_HEARD.set(on);
     }
 
     /// Changes the rate: stops for a moment, best done in silence.
