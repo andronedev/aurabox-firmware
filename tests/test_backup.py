@@ -14,7 +14,7 @@ subprocess.run(["cc", "-O2", "-shared", "-o", tmp / "m.so", ROOT / "tests/flash_
 lib = ctypes.CDLL(str(tmp / "m.so"))
 ram = (ctypes.c_ubyte * 0x28000).in_dll(lib, "ram")
 flash = (ctypes.c_ubyte * 0x400000).in_dll(lib, "flash")
-content = bytearray(random.Random(1).randbytes(0x400000)); content[0x20:0x28] = b"SUPERNNC"
+content = bytearray(random.Random(1).randbytes(0x400000)); content[0x20:0x28] = b"SUPERNNC"; content[0x44:0x48] = struct.pack("<I", 0x400000)
 
 
 class Fake:
@@ -67,5 +67,8 @@ must_fail("transfer error", corrupt=9)
 must_fail("did not return", slow=60)
 attempt(slow=0.006)
 ctypes.c_int.in_dll(lib, "hang").value = 1; must_fail("flash read failed"); ctypes.c_int.in_dll(lib, "hang").value = 0
+mask = ctypes.c_uint.in_dll(lib, "mask")
+mask.value = 0x1FFFFF; must_fail("smaller"); mask.value = 0x3FFFFF
+flash[0x46] = 0x20; content[0x46] = 0x20; must_fail("larger"); flash[0x46] = 0x40; content[0x46] = 0x40
 flash[0x20] = 0; must_fail("unexpected flash content")
 print("all tests passed")

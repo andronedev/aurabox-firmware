@@ -5,6 +5,7 @@
 #include "../tools/flash_reader.c"
 unsigned char ram[0x28000], flash[0x400000];
 int hang, bad_opcode;
+u32 mask = 0x3FFFFF;
 static u32 ctrl = 0x1352, mux = 0x4400, count, rx, op, n, addr, dma = 0x10001;
 u32 rd(u32 a)
 {
@@ -25,8 +26,8 @@ void wr(u32 a, u32 v)
 	else if (a == SPI_COUNT) {
 		count = v;
 		if (ctrl & 1) {
-			if (op == 0x9F) rx = 0x1640C8;
-			else { memcpy(&rx, flash + (addr & 0x3FFFFF), 4); addr += 4; }
+			if (op == 0x9F) rx = 0; /* the real box answers 0 here */
+			else { memcpy(&rx, flash + (addr & mask), 4); addr += 4; }
 		}
 	} else if (a == SPI_TX) {
 		if (n++ == 0) { op = v; addr = 0; if (v != 0x9F && v != 0x03) bad_opcode = 1; }

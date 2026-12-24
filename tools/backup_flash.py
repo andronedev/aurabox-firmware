@@ -82,6 +82,18 @@ def prepare(box):
         box.memory(0x800000 + o, CHUNK)
 
 
+def flash_size(box, first):
+    """Size from the stage 1 header, proved by the address wrapping to 0 there and not at half of it."""
+    size = struct.unpack_from("<I", first, 0x44)[0]
+    if size not in (1 << n for n in range(20, 25)):
+        raise RuntimeError(f"unknown flash size {size:#x} in the header")
+    if size < 1 << 24 and read_block(box, size)[0] != first:
+        raise RuntimeError(f"the flash is larger than {size:#x}")
+    if read_block(box, size // 2)[0] == first:
+        raise RuntimeError(f"the flash is smaller than {size:#x}")
+    return size
+
+
 def backup(box, out, stage1):
     prepare(box)
     first, ident = read_block(box, 0)
@@ -92,16 +104,13 @@ def backup(box, out, stage1):
     print(f"matches the boot code already copied from RAM at {same:.1%}", flush=True)
     if same < 0.9:
         raise RuntimeError("the flash does not match the boot code in RAM")
-    if not 0x14 <= ident[2] <= 0x18:
-        raise RuntimeError("unknown flash size")
-    size, stamp, digests = 1 << ident[2], time.strftime("%Y%m%d-%H%M%S"), []
+    size = flash_size(box, first)
+    print(f"flash size {size} bytes, checked", flush=True)
+    stamp, digests = time.strftime("%Y%m%d-%H%M%S"), []
     for turn in "ab":
         parts, t = [], time.time()
         for a in range(0, size, BLOCK):
-            block, other = read_block(box, a)
-            if other != ident:
-                raise RuntimeError(f"identifier changed at {a:#x}")
-            parts.append(block)
+            parts.append(read_block(box, a)[0])
             if a % (size // 8) == 0:
                 print(f"  read {turn}: {a * 100 // size}%", flush=True)
         data = b"".join(parts)

@@ -26,7 +26,7 @@ The stage 1 header declares the flash as JEDEC `C8 40 16`, `0x400000` bytes (4 M
 
 ## Full flash backup
 
-Not run on the box yet; passes on a simulated one (`python3 tests/test_backup.py`).
+First run on the box, 2026-12-24: the flash reads, and its first 16 KB match the stage 1 in RAM at 100 %. The identifier command `9F` answered `00 00 00` (cause unknown), so the size now comes from the stage 1 header and is proved by the address wrapping to zero exactly there. The full read is still to do. Simulated box: `python3 tests/test_backup.py`.
 
 The boot ROM has no command to read the flash, only memory. `tools/backup_flash.py` therefore puts a 720-byte program (`tools/flash_reader.c`) in RAM at `0x80C000`, runs it for each 32 KB block, and reads the block back from RAM at `0x818000`. The program knows two flash commands, `9F` (identifier) and `03` (read). Nothing is written to the flash, and switching off erases the program.
 
