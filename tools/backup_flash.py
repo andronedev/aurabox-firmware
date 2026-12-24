@@ -15,6 +15,7 @@ import usb.util
 from read_boot import IDENTIFY, OUT, Box, connect, give_to_user
 
 CODE, PARAMS, BUFFER, BLOCK, CHUNK = 0x80C000, 0x80C800, 0x818000, 0x8000, 0x1000
+CODE_END = 0x810000
 PROGRAM = Path(__file__).with_name("flash_reader.bin")
 OK = 1
 RUN_TIME = 1.0  # a command sent while the program runs is lost: the ROM clears its packet on return
@@ -32,7 +33,7 @@ class Loader(Box):
 
     def load(self, addr, data):
         data += b"\0" * (-len(data) % 64)
-        if not (CODE <= addr and addr + len(data) <= PARAMS + 64):
+        if not (CODE <= addr and addr + len(data) <= CODE_END):
             raise RuntimeError("refusing to write outside the program's RAM")
         self._send(b"\xf1\x3f\0\0\0" + struct.pack("<II", addr, len(data)) + b"\0\0\0", len(data))
         self.dev.write(self.ep_out, data, 3000)
@@ -71,12 +72,12 @@ def read_block(box, addr, n=BLOCK):
     return data, struct.pack("<I", ident)[:3]
 
 
-def prepare(box):
+def prepare(box, program):
     if box.read_cmd(IDENTIFY, 13) != b"ANYKA DESIGNE":
         raise RuntimeError("not the expected chip")
-    program = PROGRAM.read_bytes()
-    box.load(CODE, program)
-    if box.memory(CODE, len(program) + -len(program) % 64)[: len(program)] != program:
+    for o in range(0, len(program), CHUNK):
+        box.load(CODE + o, program[o : o + CHUNK])
+    if b"".join(box.memory(CODE + o, CHUNK) for o in range(0, len(program), CHUNK))[: len(program)] != program:
         raise RuntimeError("the RAM program did not arrive intact")
     for o in range(0, 0x10000, CHUNK):  # pushes the program out of the data cache
         box.memory(0x800000 + o, CHUNK)
@@ -95,7 +96,7 @@ def flash_size(box, first):
 
 
 def backup(box, out, stage1):
-    prepare(box)
+    prepare(box, PROGRAM.read_bytes())
     first, ident = read_block(box, 0)
     print(f"flash identifier {ident.hex(' ')}, header {first[0x20:0x28]!r}", flush=True)
     if first[0x20:0x28] != b"SUPERNNC":

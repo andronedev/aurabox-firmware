@@ -11,7 +11,7 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 | Copy of the boot ROM and stage 1 | done |
 | Full flash backup | done, two identical reads |
 | Restore test with the original firmware | next |
-| Custom firmware | not started |
+| Custom firmware in Rust | first screen program ready, to run from RAM |
 
 ## Rules
 
@@ -22,6 +22,7 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 
 ## Documentation
 
+- [Firmware architecture and steps](docs/architecture.md)
 - [Bluetooth protocol](docs/bluetooth.md)
 - [Hardware](docs/hardware.md)
 - [Original firmware layout](docs/firmware.md)
@@ -30,11 +31,13 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 
 ## Tools
 
-Both need pyusb and libusb, and administrator rights on macOS. Neither writes to the flash.
+The tools that talk to the box need pyusb and libusb, and administrator rights on macOS. None writes to the flash.
 
 | Tool | Does |
 |---|---|
 | `tools/read_boot.py` | copies the boot ROM and the start of RAM; run it first |
 | `tools/backup_flash.py` | copies the whole flash twice and compares |
+| `tools/run_ram.py` | runs a program from RAM, by default the Rust screen demo |
+| `firmware/build.sh` | tests and builds the Rust firmware |
 | `tools/build.sh` | rebuilds `flash_reader.bin`, the RAM program of the backup |
-| `tests/test_backup.py` | runs the backup against a simulated box |
+| `tests/test_backup.py`, `tests/test_run.py` | run the tools against a simulated box |

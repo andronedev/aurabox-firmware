@@ -7,7 +7,7 @@ Read from the maker's certification photos (2015 sample) and manual; this unit w
 | Main chip | Anyka AK1052C0064 |
 | Bluetooth | Realtek RTL8761AT |
 | Flash | 2015 sample: 25Q16 (2 MB). This unit declares a 4 MB part (`C8 40 16`), see [USB boot](usb-boot.md) |
-| LED board | separate 10x10 board, three 28-pin driver chips (reference unreadable), flat cable, unpopulated test header |
+| LED board | separate 10x10 board, three 28-pin SM1640 driver chips (named by the original firmware), flat cable, unpopulated test header |
 | Main board | one pad labelled "Debug", thermistor on wires, "Aurabox MAIN_PCB" |
 | Audio | one 3 inch driver, 5 W, 4 ohm, 60 Hz to 20 kHz |
 | Power | 5 V 1 A micro USB, 3.7 V 2000 mAh battery, about 6 h playback |
@@ -16,11 +16,24 @@ Read from the maker's certification photos (2015 sample) and manual; this unit w
 
 The manual says nothing about an automatic power-off.
 
+The only radio is Bluetooth: the RTL8761AT has no Wi-Fi, and the CE radio report gives the equipment type as Bluetooth. The firmware also carries FM radio code, but no such chip was seen.
+
+## Screen
+
+Read from the original stage 1 (`0x802CCC`, `0x802EA4`, table at `0x805184`).
+
+| Chip | Clock | Data | LEDs |
+|---|---|---|---|
+| 0 | GPIO 6 | GPIO 50 | 0 to 39 |
+| 1 | GPIO 49 | GPIO 48 | 40 to 79 |
+| 2 | GPIO 38 | GPIO 1 | 80 to 99 |
+
+LED = `10 * y + 9 - x`. In its chip, LED `n` uses bit `n % 8` of byte `n % 40 / 8 * 3 + colour`, colour 0 to 2 for red, green, blue (order to confirm on the box). Each LED is on or off; a chip has 8 brightness levels for all its LEDs.
+
 ## Open
 
 - Does it stay on for hours when idle, plugged in, screen off?
 - Can it be woken after a full power-off? Not expected over Bluetooth.
-- LED driver reference and the flat cable's signals (needs opening the box).
 - Commands only the original app or the flash content would reveal.
 
 Sources: download.divoom.com (`aurabox-Specification.rar`, `aurabox-fcc-CE-rohs.rar`), github.com/4serega/aurabox-web, derHeinz/divoom-adapter, d03n3rfr1tz3/hass-divoom.
