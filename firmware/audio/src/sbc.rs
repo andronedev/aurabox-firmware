@@ -266,7 +266,7 @@ fn synthesize<const M: usize>(
             for (sample, band) in samples.iter_mut().zip(bands) {
                 if band.bits > 0 {
                     // Twice the sample, centred, from -2^bits to 2^bits.
-                    let centred = 2 * reader.read(band.bits) as i32 + 2 - (1 << band.bits);
+                    let centred = 2 * reader.read_inline(band.bits) as i32 + 2 - (1 << band.bits);
                     *sample += mul32(centred << (30 - band.bits), band.step);
                 }
             }

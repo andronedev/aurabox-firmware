@@ -4,9 +4,13 @@
 //! as the format allows, which saves half of the filterbank work.
 #![cfg_attr(not(test), no_std)]
 
+pub mod aac;
 mod bits;
+mod concealment;
 mod fixed;
 pub mod sbc;
+
+pub use concealment::Concealment;
 
 /// What a successful call has read and written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +30,8 @@ pub enum Error {
     /// The data stops before the end of the frame.
     Truncated,
     Checksum,
+    /// The stream relies on a configuration sent before, and not received.
+    Unconfigured,
     /// A valid stream, of a kind this decoder does not handle.
     Unsupported,
     OutputTooSmall,

@@ -29,8 +29,7 @@ pub fn snr(reference: &[f64], decoded: &[i16]) -> f64 {
     10.0 * (signal / noise.max(1e-9)).log10()
 }
 
-/// The mono mix of interleaved little-endian 16-bit samples.
-pub fn mono(pcm: &[u8], channels: usize) -> Vec<f64> {
-    let samples: Vec<f64> = pcm.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f64).collect();
-    samples.chunks_exact(channels).map(|x| x.iter().sum::<f64>() / channels as f64).collect()
+/// Little-endian 16-bit samples.
+pub fn samples(pcm: &[u8]) -> Vec<f64> {
+    pcm.chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f64).collect()
 }

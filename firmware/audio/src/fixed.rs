@@ -66,6 +66,27 @@ pub mod table {
         sin(angle + PI / 2.0)
     }
 
+    /// For positive values.
+    pub const fn sqrt(value: f64) -> f64 {
+        let (mut root, mut i) = (if value > 1.0 { value } else { 1.0 }, 0);
+        while i < 60 {
+            root = (root + value / root) / 2.0;
+            i += 1;
+        }
+        root
+    }
+
+    /// `value^(4/3)`.
+    pub const fn power_4_3(value: u32) -> f64 {
+        let value = value as f64;
+        let (mut root, mut i) = (if value > 1.0 { value } else { 1.0 }, 0);
+        while i < 60 {
+            root = (2.0 * root + value / (root * root)) / 3.0;
+            i += 1;
+        }
+        value * root
+    }
+
     pub const fn round(value: f64) -> i64 {
         (if value < 0.0 { value - 0.5 } else { value + 0.5 }) as i64
     }
@@ -75,5 +96,11 @@ pub mod table {
         let scaled = round(value * (1u64 << bits) as f64);
         assert!(scaled >= i16::MIN as i64 && scaled <= i16::MAX as i64);
         scaled as i16
+    }
+
+    /// `value * 2^15`, 1 being the closest thing that fits.
+    pub const fn q15(value: f64) -> i16 {
+        let scaled = round(value * 32_768.0);
+        if scaled == 32_768 { i16::MAX } else { q16(value, 15) }
     }
 }

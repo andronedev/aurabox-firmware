@@ -4,7 +4,7 @@ mod reference;
 
 use audio::sbc::{Decoder, MAX_SAMPLES};
 use audio::{Decoded, Error};
-use common::{Random, mono, snr};
+use common::{Random, samples, snr};
 use reference::Reference;
 
 const RATES: [u32; 4] = [16_000, 32_000, 44_100, 48_000];
@@ -45,12 +45,14 @@ fn random_frame(random: &mut Random, format: u8, bitpool: u8, loudest: u8) -> Ve
 
 #[test]
 fn streams_match_ffmpeg() {
-    let stereo = decode_all(include_bytes!("data/stereo.sbc"));
-    let quality = snr(&mono(include_bytes!("data/stereo.pcm"), 2), &stereo);
-    assert!(quality > 75.0, "{quality}");
-    let joint = decode_all(include_bytes!("data/joint.sbc"));
-    let quality = snr(&mono(include_bytes!("data/joint.pcm"), 2), &joint);
-    assert!(quality > 75.0, "{quality}");
+    let streams: [(&[u8], &[u8]); 2] = [
+        (include_bytes!("data/stereo.sbc"), include_bytes!("data/stereo.pcm")),
+        (include_bytes!("data/joint.sbc"), include_bytes!("data/joint.pcm")),
+    ];
+    for (stream, pcm) in streams {
+        let quality = snr(&samples(pcm), &decode_all(stream));
+        assert!(quality > 75.0, "{quality}");
+    }
 }
 
 #[test]
