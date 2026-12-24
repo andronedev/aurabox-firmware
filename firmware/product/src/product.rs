@@ -151,6 +151,11 @@ impl Product {
         &self.phones
     }
 
+    /// The phones kept from last time, before the radio starts.
+    pub fn set_phones(&mut self, phones: Phones) {
+        self.phones = phones;
+    }
+
     pub fn is_pairing(&self) -> bool {
         self.power == Power::On && (self.pairing_until.is_some() || self.phones.is_empty())
     }

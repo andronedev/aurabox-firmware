@@ -1,0 +1,9 @@
+[package]
+name = "board"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+display = { path = "../display" }
+sensors = { path = "../sensors" }

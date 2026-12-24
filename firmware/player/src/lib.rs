@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), no_std)]
 
 mod analyser;
+pub mod chime;
 mod packets;
 mod resampler;
 mod shaper;

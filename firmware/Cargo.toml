@@ -1,6 +1,6 @@
 [workspace]
-members = ["audio", "bluetooth", "display", "player", "product", "ram", "sensors"]
-default-members = ["audio", "bluetooth", "display", "player", "product", "sensors"]
+members = ["audio", "bluetooth", "board", "display", "player", "product", "ram", "sensors"]
+default-members = ["audio", "bluetooth", "board", "display", "player", "product", "sensors"]
 resolver = "3"
 
 [workspace.package]
@@ -8,11 +8,18 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+# Everything has to fit in 128 KB of RAM; only sound and pins need speed.
 [profile.release]
 panic = "abort"
-opt-level = 3
+opt-level = "s"
 lto = true
 codegen-units = 1
+[profile.release.package.audio]
+opt-level = 3
+[profile.release.package.player]
+opt-level = 3
+[profile.release.package.display]
+opt-level = 3
 
 # The tests play minutes of music.
 [profile.test]

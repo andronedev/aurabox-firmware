@@ -1,0 +1,19 @@
+/* The whole firmware, loaded over USB into free RAM and called by the boot ROM, on
+   the ROM's stack, which starts at 0x826F00 and goes down. */
+MEMORY {
+    /* 0x800000: vectors. 0x800400: table of pages, src/cpu.rs of `board`. */
+    LOG : ORIGIN = 0x800800, LENGTH = 0x3600
+    SAVED : ORIGIN = 0x803E00, LENGTH = 0x200
+    /* 0x804000: table of sections. */
+    RAM : ORIGIN = 0x804040, LENGTH = 0x844800 - 0x804040
+}
+ENTRY(entry)
+SECTIONS {
+    .log (NOLOAD) : { KEEP(*(.log)) } > LOG
+    .saved (NOLOAD) : { KEEP(*(.saved)) } > SAVED
+    .text : { KEEP(*(.text.entry)) *(.text .text.*) } > RAM
+    .rodata : { *(.rodata .rodata.*) } > RAM
+    .data : { *(.data .data.*) . = ALIGN(4); } > RAM
+    .bss (NOLOAD) : { bss_start = .; *(.bss .bss.* COMMON) . = ALIGN(4); bss_end = .; } > RAM
+    /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) }
+}

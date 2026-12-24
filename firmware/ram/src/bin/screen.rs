@@ -3,8 +3,8 @@
 #![no_std]
 #![no_main]
 
+use board::{cpu::set_instruction_cache, leds::Leds, pins::set_main_power, time::delay_ms};
 use display::{Brightness, Canvas, Color, SIZE, Sm1640};
-use ram::{Leds, delay_ms, set_instruction_cache, set_main_power};
 
 const FULL: Brightness = Brightness::new(7);
 const RAINBOW: [Color; 6] = [Color::Red, Color::Yellow, Color::Green, Color::Cyan, Color::Blue, Color::Magenta];
@@ -42,8 +42,10 @@ fn palette(_: usize, y: usize) -> Color {
     }
 }
 
+/// The boot ROM calls it in ARM state.
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text.entry")]
+#[instruction_set(arm::a32)]
 extern "C" fn entry() {
     set_instruction_cache(true);
     set_main_power(true);

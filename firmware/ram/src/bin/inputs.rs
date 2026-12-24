@@ -4,19 +4,22 @@
 #![no_std]
 #![no_main]
 
+use board::cpu::set_instruction_cache;
+use board::inputs::{battery_mv, plugged_in, pressed_buttons, thermistor_mv};
+use board::leds::Leds;
+use board::pins::set_main_power;
+use board::time::delay_ms;
 use display::{Brightness, Canvas, Color, Sm1640};
-use ram::{
-    Leds, REPORT, battery_mv, delay_ms, plugged_in, pressed_buttons, set_instruction_cache, set_main_power,
-    thermistor_mv,
-};
 use sensors::{BUTTONS, Debounce, battery_level, celsius_tenths};
+
+/// Where `tools/run_ram.py` looks for the results.
+const REPORT: usize = 0x80_FF00;
 
 const TICK_MS: u32 = 10;
 const TICKS: u32 = 40_000 / TICK_MS;
 const TICKS_PER_MEASURE: u32 = 50;
 const PRESSES: usize = 40;
 
-/// Read by `tools/run_ram.py`.
 #[repr(C)]
 struct Report {
     thermistor_mv: Range,
@@ -78,8 +81,10 @@ fn draw(report: &Report, held: u8, seen: u8) -> Canvas {
     canvas
 }
 
+/// The boot ROM calls it in ARM state.
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".text.entry")]
+#[instruction_set(arm::a32)]
 extern "C" fn entry() {
     set_instruction_cache(true);
     set_main_power(true);

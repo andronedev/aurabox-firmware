@@ -1,0 +1,392 @@
+//! The whole firmware, run from RAM: nothing is written to the flash, and switching
+//! the box off brings the original back. Holding minus and plus for three seconds
+//! ends it, and gives the box back to `tools/run_ram.py`.
+#![no_std]
+#![no_main]
+
+mod cell;
+mod log;
+mod output;
+mod saved;
+
+use core::arch::global_asm;
+
+use bluetooth::avdtp::{self, Format};
+use bluetooth::host::{LINKS, Notice};
+use bluetooth::{Address, App, Event, Host, LinkId, LinkKey, Settings};
+use board::cpu::{self, Interrupts};
+use board::leds::Leds;
+use board::radio::{self, PACKET, Radio};
+use board::time::{self, Stopwatch};
+use board::{inputs, pins, sound};
+use display::{Brightness, Canvas, Color, Sm1640};
+use player::Player;
+use product::product::SILENCE;
+use product::{Action, Power, Product};
+use sensors::celsius_tenths;
+
+use cell::Global;
+use log::{Note, note};
+use output::Output;
+
+const BUTTON_PERIOD: u32 = 10;
+const PICTURE_PERIOD: u32 = 40;
+const MEASURE_PERIOD: u32 = 1_000;
+const COUNTERS_PERIOD: u32 = 10_000;
+/// Minus and plus, in the order of `sensors::BUTTONS`.
+const END_BUTTONS: u8 = 0b01100;
+const END_TIME: u32 = 3_000;
+const RADIO_STARTS: u32 = 3;
+
+/// The box as the Bluetooth stack sees it.
+struct Speaker {
+    product: Product,
+    player: Player,
+    formats: [Option<Format>; LINKS],
+    heard: Option<LinkId>,
+    /// The stream heard has just changed.
+    started: Option<Format>,
+    is_lost: bool,
+}
+
+impl App for Speaker {
+    fn key(&mut self, address: Address) -> Option<LinkKey> {
+        self.product.key(address)
+    }
+
+    fn event(&mut self, link: LinkId, event: Event<'_>) {
+        let i = usize::from(link.0);
+        match event {
+            Event::Media(media) => {
+                if self.heard == Some(link) {
+                    self.player.receive(&media);
+                }
+                return;
+            }
+            Event::StreamConfigured(format) => {
+                self.formats[i] = Some(format);
+                note(Note::StreamConfigured, u32::from(format.codec as u8) << 24 | format.sample_rate);
+            }
+            Event::Connected(_) => note(Note::Connected, link.0.into()),
+            Event::Disconnected(_) => note(Note::Disconnected, link.0.into()),
+            Event::Secured => note(Note::Secured, link.0.into()),
+            Event::Paired { .. } => note(Note::Paired, link.0.into()),
+            Event::StreamStarted => note(Note::StreamStarted, link.0.into()),
+            Event::StreamSuspended | Event::StreamClosed => note(Note::StreamStopped, link.0.into()),
+            Event::Volume(volume) => note(Note::VolumeFromPhone, volume.into()),
+            Event::SerialOpened => note(Note::SerialOpened, link.0.into()),
+            Event::HomeOpened => note(Note::HomeOpened, link.0.into()),
+            _ => {}
+        }
+        self.product.event(link, event);
+        self.follow();
+    }
+
+    fn notice(&mut self, notice: Notice) {
+        match notice {
+            Notice::Ready { version, .. } => note(Note::HostReady, version.into()),
+            Notice::Unreachable(_) => note(Note::HostUnreachable, 0),
+            Notice::Lost => {
+                note(Note::HostLost, 0);
+                self.is_lost = true;
+            }
+        }
+        self.product.notice(notice);
+        self.follow();
+    }
+}
+
+impl Speaker {
+    /// Plays the link that the product has chosen.
+    fn follow(&mut self) {
+        let source = self.product.source();
+        if source == self.heard {
+            return;
+        }
+        self.heard = source;
+        self.player.stop();
+        if let Some(format) = source.and_then(|link| self.formats[usize::from(link.0)]) {
+            self.player.start(format, output::rate_for(format).hertz());
+            self.started = Some(format);
+        }
+    }
+}
+
+static HOST: Global<Host> = Global::new(Host::new(Settings {
+    name: "AuraBox",
+    endpoints: &[avdtp::SBC],
+    delay: player::DELAY,
+}));
+static SPEAKER: Global<Speaker> = Global::new(Speaker {
+    product: Product::new(),
+    player: Player::new(),
+    formats: [None; LINKS],
+    heard: None,
+    started: None,
+    is_lost: false,
+});
+static RADIO: Global<Radio> = Global::new(Radio::new());
+static PACKET_TO_SEND: Global<[u8; PACKET]> = Global::new([0; PACKET]);
+
+struct Screen {
+    lines: Sm1640<Leds>,
+    shown: Option<(Canvas, u8)>,
+}
+
+impl Screen {
+    fn show(&mut self, picture: Option<(Canvas, u8)>) {
+        if picture == self.shown {
+            return;
+        }
+        match &picture {
+            Some((canvas, brightness)) => {
+                if self.shown.as_ref().is_none_or(|(shown, _)| shown != canvas) {
+                    self.lines.show(&canvas.frame());
+                }
+                if self.shown.as_ref().is_none_or(|(_, shown)| shown != brightness) {
+                    self.lines.on(Brightness::new(*brightness));
+                }
+            }
+            None => self.lines.off(),
+        }
+        self.shown = picture;
+    }
+
+    /// A number for what went wrong.
+    fn show_fault(&mut self, number: usize) {
+        let mut canvas = Canvas::from_fn(|_, _| Color::Black);
+        canvas.draw_digit(3, 2, number, Color::Red);
+        self.show(Some((canvas, 7)));
+        time::wait_ms(3_000);
+    }
+
+    /// Dots while the radio starts.
+    fn show_start(&mut self) {
+        self.show(Some((Canvas::from_fn(|x, y| if y == 4 && x % 3 == 1 { Color::Blue } else { Color::Black }), 7)));
+    }
+}
+
+fn is_due(now: u32, due: &mut u32, period: u32) -> bool {
+    let is_due = now.wrapping_sub(*due) < u32::MAX / 2;
+    if is_due {
+        *due = now.wrapping_add(period);
+    }
+    is_due
+}
+
+fn start_radio(radio: &mut Radio, host: &mut Host, screen: &mut Screen) -> bool {
+    let mut seen = radio::Start::default();
+    let result = radio.start(&mut seen);
+    for word in seen.version.chunks(4) {
+        note(Note::RadioVersion, word.iter().fold(0, |sum, byte| sum << 8 | u32::from(*byte)));
+    }
+    note(Note::RadioSpeed, seen.speed_answered.into());
+    note(Note::RadioPatch, seen.pieces.into());
+    if let Some((piece, status)) = seen.refused {
+        note(Note::RadioRefused, u32::from(piece) << 8 | u32::from(status));
+    }
+    for value in radio.port() {
+        note(Note::RadioPort, value);
+    }
+    match result {
+        Ok(()) => {
+            note(Note::RadioStarted, seen.milliseconds);
+            host.start(time::now());
+            true
+        }
+        Err(fault) => {
+            note(Note::RadioFault, fault as u32);
+            screen.show_fault(1 + fault as usize);
+            false
+        }
+    }
+}
+
+fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32) {
+    let counters = speaker.player.counters();
+    let (_, blocks) = output.counters();
+    let (lost, skipped) = radio.faults();
+    note(Note::Battery, inputs::battery_mv());
+    note(Note::Temperature, inputs::thermistor_mv());
+    note(Note::Plugged, inputs::plugged_in().into());
+    note(Note::Idle, idle);
+    note(Note::Packets, counters.packets);
+    note(Note::Missing, counters.missing);
+    note(Note::Damaged, counters.damaged);
+    note(Note::Gaps, counters.gaps);
+    note(Note::BlocksMissing, blocks);
+    note(Note::BytesLost, lost);
+    note(Note::BytesSkipped, skipped);
+}
+
+fn act(action: Action, host: &mut Host, speaker: &mut Speaker) {
+    match action {
+        Action::OpenTo { known, new } => host.open_to(known, new),
+        Action::Connect(address) => {
+            if !host.connect(address) {
+                speaker.product.notice(Notice::Unreachable(address));
+            }
+        }
+        Action::Disconnect(link) => host.disconnect(link),
+        Action::Press(link, button) => host.press(link, button),
+        Action::TellVolume(link, volume) => host.set_volume(link, volume),
+        Action::SendSerial(link, message) => _ = host.send_serial(link, message.as_bytes()),
+        Action::SendHome(link, message) => _ = host.send_home(link, message.as_bytes()),
+        Action::Save => saved::store(speaker.product.phones()),
+    }
+}
+
+fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, packet: &mut [u8; PACKET], screen: &mut Screen) {
+    let mut output = Output::new();
+    speaker.product.set_phones(saved::load());
+    screen.show_start();
+    output.open();
+    if output.is_broken() {
+        screen.show_fault(4);
+    }
+    output.fill(&mut speaker.player);
+    let mut starts = 1;
+    let mut has_radio = start_radio(radio, host, screen);
+
+    let now = time::now();
+    let (mut buttons_due, mut picture_due, mut measure_due, mut counters_due) = (now, now, now, now);
+    let (mut last_held, mut end_since) = (0, None);
+    let mut power = Power::On;
+    let mut idle = 0;
+    loop {
+        let now = time::now();
+        let mut is_busy = false;
+        while radio.receive(|kind, packet| host.receive(kind, packet, &mut *speaker)) {
+            is_busy = true;
+        }
+        if has_radio {
+            host.tick(now, speaker);
+        }
+        speaker.product.tick(now);
+
+        if is_due(now, &mut buttons_due, BUTTON_PERIOD) {
+            let held = inputs::pressed_buttons();
+            if held != last_held {
+                last_held = held;
+                note(Note::Button, held.into());
+            }
+            let is_ending = held & END_BUTTONS == END_BUTTONS;
+            speaker.product.buttons(if is_ending { held & !END_BUTTONS } else { held });
+            let since = is_ending.then(|| end_since.unwrap_or(now));
+            if since.is_some_and(|since| now.wrapping_sub(since) > END_TIME) {
+                break;
+            }
+            end_since = since;
+        }
+        if is_due(now, &mut measure_due, MEASURE_PERIOD) {
+            let celsius = (celsius_tenths(inputs::thermistor_mv()) + 5) / 10;
+            speaker.product.sensors(celsius, inputs::battery_mv(), inputs::plugged_in());
+        }
+        while let Some(action) = speaker.product.next_action() {
+            act(action, host, speaker);
+        }
+        speaker.follow();
+
+        if speaker.product.power() != power {
+            power = speaker.product.power();
+            note(Note::Power, (power == Power::On).into());
+            match power {
+                Power::On => output.open(),
+                Power::Standby => {
+                    screen.show(None);
+                    output.close();
+                }
+            }
+        }
+        if let Some(format) = speaker.started.take() {
+            output.set_rate(output::rate_for(format));
+        }
+        speaker.player.set_volume(speaker.product.volume());
+        output.fill(&mut speaker.player);
+
+        while has_radio
+            && radio.can_send()
+            && let Some((kind, length)) = host.transmit(packet)
+        {
+            radio.send(kind, &packet[..length]);
+            is_busy = true;
+        }
+        if core::mem::take(&mut speaker.is_lost) {
+            has_radio = starts < RADIO_STARTS && start_radio(radio, host, screen);
+            starts += 1;
+        }
+
+        if is_due(now, &mut picture_due, PICTURE_PERIOD) {
+            let levels = if speaker.heard.is_some() { speaker.player.levels() } else { SILENCE };
+            screen.show(speaker.product.picture(&levels));
+        }
+        if is_due(now, &mut counters_due, COUNTERS_PERIOD) {
+            write_counters(speaker, &output, radio, idle);
+            idle = 0;
+        }
+        if !is_busy {
+            let sleep = Stopwatch::start();
+            cpu::wait();
+            idle += sleep.microseconds();
+        }
+    }
+
+    write_counters(speaker, &output, radio, idle);
+    saved::store(speaker.product.phones());
+    screen.show(None);
+    output.close();
+    // What standby can switch off depends on the radio surviving this.
+    note(Note::AnswersWithMainPower, radio.answers().into());
+    pins::set_main_power(false);
+    time::wait_ms(500);
+    note(Note::AnswersWithoutMainPower, radio.answers().into());
+    radio.stop();
+}
+
+// Clears the memory that has to start at zero, then goes on.
+global_asm!(
+    ".section .text.entry, \"ax\"",
+    ".arm",
+    ".global entry",
+    "entry:",
+    "push {{r4-r11, lr}}",
+    "sub sp, sp, #4",
+    "ldr r0, =bss_start",
+    "ldr r1, =bss_end",
+    "mov r2, #0",
+    "1: cmp r0, r1",
+    "strlo r2, [r0], #4",
+    "blo 1b",
+    "bl {main}",
+    "add sp, sp, #4",
+    "pop {{r4-r11, pc}}",
+    ".ltorg",
+    main = sym main,
+);
+
+extern "C" fn main() {
+    let registers = cpu::Registers::save();
+    let interrupts = Interrupts::install();
+    cpu::enable_caches();
+    pins::set_main_power(true);
+    pins::set_amplifier(false);
+    let mut screen = Screen { lines: Sm1640::new(Leds::claim()), shown: None };
+    interrupts.start();
+
+    log::start();
+    for value in sound::state() {
+        note(Note::SoundRegister, value);
+    }
+    for bits in board::silence_microphone() {
+        note(Note::MicrophoneBefore, bits);
+    }
+    // SAFETY: the entry point, which runs once.
+    let (host, speaker, radio, packet) = unsafe { (HOST.take(), SPEAKER.take(), RADIO.take(), PACKET_TO_SEND.take()) };
+    run(host, speaker, radio, packet, &mut screen);
+    note(Note::Ended, 0);
+
+    interrupts.stop();
+    cpu::disable_caches();
+    registers.restore();
+    interrupts.give_back();
+}

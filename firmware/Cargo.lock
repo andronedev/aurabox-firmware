@@ -11,6 +11,14 @@ name = "bluetooth"
 version = "0.1.0"
 
 [[package]]
+name = "board"
+version = "0.1.0"
+dependencies = [
+ "display",
+ "sensors",
+]
+
+[[package]]
 name = "display"
 version = "0.1.0"
 
@@ -35,7 +43,11 @@ dependencies = [
 name = "ram"
 version = "0.1.0"
 dependencies = [
+ "bluetooth",
+ "board",
  "display",
+ "player",
+ "product",
  "sensors",
 ]
 
