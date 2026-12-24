@@ -20,19 +20,29 @@ pub fn battery_level(battery_mv: u32) -> u32 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Power,
+    Play,
+    Minus,
+    Plus,
+    Light,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Button {
+    pub key: Key,
     pub gpio: u8,
     /// The level of the pin while the button is held.
     pub pressed: bool,
 }
 
-/// In the order the original firmware reads them (`0x804254`).
+/// From left to right on the case.
 pub const BUTTONS: [Button; 5] = [
-    Button { gpio: 20, pressed: true },
-    Button { gpio: 2, pressed: true },
-    Button { gpio: 0, pressed: false },
-    Button { gpio: 15, pressed: false },
-    Button { gpio: 16, pressed: false },
+    Button { key: Key::Power, gpio: 20, pressed: true },
+    Button { key: Key::Play, gpio: 16, pressed: false },
+    Button { key: Key::Minus, gpio: 0, pressed: false },
+    Button { key: Key::Plus, gpio: 15, pressed: false },
+    Button { key: Key::Light, gpio: 2, pressed: true },
 ];
 
 /// Ignores the bounces of the contacts. One bit per button, in the order of `BUTTONS`.

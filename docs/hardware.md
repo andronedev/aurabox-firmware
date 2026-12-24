@@ -76,17 +76,20 @@ The original application starts with `0x8B6980(228 MHz)`: N = 12, A = 0, so 114 
 
 ## Inputs
 
-Read from the original firmware. `inputs`, the RAM program that shows them, has not run on the box yet.
+Read from the original firmware, then checked on the box on 2026-12-24 with `inputs`, a RAM program: every button seen, the battery at 4,150 mV while plugged in, the thermistor at 1,637 mV (25.5 C, not compared with a thermometer yet). Over 40 s the readings moved by 8 mV and 2 mV.
 
 | Input | Where | Meaning |
 |---|---|---|
-| Button A | GPIO 20, high when pressed, read in `0x40009C` | tested apart at start-up, probably power |
-| Button B | GPIO 2, high when pressed | USB boot if held at power on |
-| Buttons C, D, E | GPIO 0, 15, 16, low when pressed | USB boot if held at power on |
-| Plugged in | `0x400098` bit 23, "GPIO 19" for the original firmware | 1 = external power |
+| Power button | GPIO 20, high when pressed, read in `0x40009C` | first from the left |
+| Play button | GPIO 16, low when pressed | second |
+| Minus button | GPIO 0, low when pressed | third |
+| Plus button | GPIO 15, low when pressed | fourth |
+| Light button | GPIO 2, high when pressed | fifth |
+| Plugged in | `0x400098` bit 23, "GPIO 19" for the original firmware | 1 = external power (0 not seen yet) |
 | Battery | slow converter, `0x400070` bits 19:10, x 4500 / 1024 mV | empty below 3,600 mV, full from 3,920 mV, 6 steps (`0x82DA3C`) |
 | Thermistor | slow converter, `0x400070` bits 9:0, x 3300 / 1024 mV | (23438 - 10 mV) / 277 in Celsius, average of 8 readings (`0x82D15C`) |
 
-- Buttons are scanned in `0x804254`, in the order of the table. Which is which on the case: to see on the box.
+- The order on the case comes from the test, the names from the manual.
+- USB boot starts when any button but power is held at power on (`0x89983A`), with the box plugged in.
 - A conversion (`0x8033F4`, `0x803450`): power on with `0x400008` bit 3 set and `0x400094` bit 0 cleared, choose the input in `0x400094` (`0x142` battery, `0x20` thermistor), start with `0x400064` bit 10, wait for `0x400070` bit 30.
 - This converter is not the one of the microphone. The original application sets it up just before it enters USB boot (`0x8997FE`), so our RAM program only starts conversions.

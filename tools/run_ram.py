@@ -39,13 +39,16 @@ def run(box, program, seconds):
     raise RuntimeError("the program did not return; switch the box off and on")
 
 
+BUTTONS = {20: "power", 16: "play", 0: "minus", 15: "plus", 2: "light"}
+
+
 def show_inputs(report):
     values = struct.unpack_from("<9I", report)
     for name, (low, high, last), unit in (("temperature", values[:3], "mV"), ("battery", values[3:6], "mV")):
         print(f"{name}: {last} {unit}, from {low} to {high}")
     print(f"           {(23438 - 10 * values[2]) / 277:.1f} C with the original formula")
     print("plugged in:", "yes" if values[6] else "no", f"; buttons at the start: {values[7]:05b}")
-    print(f"{values[8]} presses, in order:", *(f"GPIO {pin}" for pin in report[36 : 36 + values[8]]))
+    print(f"{values[8]} presses, in order:", ", ".join(BUTTONS[gpio] for gpio in report[36 : 36 + values[8]]))
 
 
 # name: seconds it lasts, what to do with its report

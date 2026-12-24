@@ -65,7 +65,7 @@ Two rules keep the microphone off: no hands-free profile in `bluetooth`, and no 
 | # | Step | Writes the flash |
 |---|---|---|
 | 1 | Screen from RAM: done | no |
-| 2 | Buttons, temperature, battery, charging, power latch from RAM | no |
+| 2 | Buttons, temperature, battery from RAM: done. Charging and power latch: to do | no |
 | 3 | Bluetooth controller from RAM: version, features, data rate | no |
 | 4 | Sound from RAM: amplifier, converter | no |
 | 5 | Restore test with the original firmware | yes, first write |

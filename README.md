@@ -11,7 +11,7 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 | Copy of the boot ROM and stage 1 | done |
 | Full flash backup | done, two identical reads |
 | Restore test with the original firmware | next |
-| Custom firmware in Rust | runs from RAM: screen done, inputs to try on the box |
+| Custom firmware in Rust | runs from RAM: screen, buttons, battery and temperature work |
 
 ## Rules
 
