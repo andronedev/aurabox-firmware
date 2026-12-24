@@ -1,6 +1,6 @@
 """Run ram-demo.bin in an ARM emulator with a model of the LED chips.
 
-Needs unicorn. Usage: emulate_demo.py firmware/target/ram-demo.bin [clock register]
+Needs unicorn. Usage: emulate_demo.py firmware/target/ram-demo.bin
 Time is simulated from register accesses, so speeds are not those of the box.
 """
 import struct, sys
@@ -8,14 +8,13 @@ import struct, sys
 from unicorn import UC_ARCH_ARM, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_ARM, Uc
 from unicorn.arm_const import *
 
-CLOCK, DATA, TIMER, SPEED = [6, 49, 38], [50, 48, 1], 0x400018, 0x400004
-speed = int(sys.argv[2], 0) if len(sys.argv) > 2 else 0x0802000F
-regs = {a: 0xFFFFFFFF for a in (0x400074, 0x400108, 0x40007C, 0x400084)} | {0x400080: 0, 0x400088: 0, TIMER: 0, SPEED: speed}
+CLOCK, DATA, TIMER = [6, 49, 38], [50, 48, 1], 0x400018
+regs = {a: 0xFFFFFFFF for a in (0x400074, 0x400108, 0x40007C, 0x400084)} | {0x400080: 0, 0x400088: 0, TIMER: 0}
 now, deadline, scenes, errors = 0.0, 0.0, [], []
 
 
 class Chip:
-    def __init__(self): self.clock = self.data = 1; self.bits, self.message, self.memory, self.control = [], [], [0] * 16, 0
+    def __init__(self): self.clock = self.data = 1; self.bits, self.message, self.memory, self.control, self.levels = [], [], [0] * 16, 0, []
 
 
 chips = [Chip() for _ in CLOCK]
@@ -30,12 +29,12 @@ def lines_changed():
         if clock and c.clock and data != c.data:
             m, c.message, c.bits = c.message, [], []
             if data and m:
-                if m[0] & 0xF0 == 0xC0:
-                    if len(m) != 16 and (len(m), m[0]) != (2, 0xC1): errors.append(f"frame of {len(m)} bytes")
-                    c.memory[m[0] & 15 : (m[0] & 15) + len(m) - 1] = m[1:]
-                    if i == 2: scenes.append((now, tuple(tuple(x.memory) for x in chips), pin(41)))
-                elif m[0] != 0x40: c.control = m[0]
-                if len(m) not in (1, 2, 16): errors.append(f"message of {len(m)} bytes")
+                if m[0] == 0xC0:
+                    if len(m) != 16: errors.append(f"frame of {len(m)} bytes")
+                    c.memory[: len(m) - 1] = m[1:]
+                    if i == 1: scenes.append((now, tuple(tuple(x.memory) for x in chips), pin(41)))
+                elif m[0] != 0x40: c.control = m[0]; c.levels.append(m[0])
+                if len(m) not in (1, 16): errors.append(f"message of {len(m)} bytes")
         elif clock and not c.clock:
             c.bits.append(data)
             if len(c.bits) == 8: c.message.append(sum(b << n for n, b in enumerate(c.bits))); c.bits = []
@@ -46,7 +45,6 @@ def on_read(uc, access, address, size, value, _):
     global now
     if address not in regs: errors.append(f"read of {address:#x}")
     v = regs.get(address, 0)
-    if address == SPEED: regs[address] = v = v & ~(1 << 12)
     if address == TIMER:
         now += 250
         v = v & ~(1 << 29) | (now >= deadline) << 29
@@ -82,10 +80,8 @@ def draw(memory):
 
 kept = [s for i, s in enumerate(scenes) if i == 0 or s[1] != scenes[i - 1][1]]
 print(f"returned after {now / 1e6:.1f} s, {len(scenes)} frames sent, {len(kept)} changes, controls {[hex(c.control) for c in chips]}")
-report = struct.unpack("<5I", mu.mem_read(0x80FFC0, 20))
-print("report", hex(report[0]), *report[1:])
-if regs[SPEED] != speed or pin(41): errors.append("clock or power not put back")
-for t, memory, power in kept[1:5] + kept[-3:]: print(f"at {t / 1e6:.2f} s, main power {power}"); draw(memory)
-for a, b in ((3, 12), (13, 22)): print(f"{a}-{b} s:", sum(a * 1e6 < s[0] < b * 1e6 for s in scenes), "messages")
-print("colours of the last cycle:", ["".join(".RGYBMCW"[sum((m[2][0 * 3 + k] >> 4 & 1) << k for k in range(3))]) for _, m, _ in scenes[-6:]])
+if pin(41): errors.append("main power left on")
+if any(c.levels != chips[0].levels for c in chips): errors.append("chips given different levels")
+print("levels", " ".join(f"{x:02x}" for x in chips[0].levels[:18]), f"... {len(chips[0].levels)} in all")
+for t, memory, power in kept[:8]: print(f"at {t / 1e6:.2f} s, main power {power}"); draw(memory)
 if errors: sys.exit(f"errors: {sorted(set(errors))[:5]}")

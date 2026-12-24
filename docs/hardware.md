@@ -32,11 +32,21 @@ LED = `10 * y + 9 - x`. In its chip, LED `n` uses bit `n % 8` of byte `n % 40 / 
 
 The TM1640 datasheet, taken as the equivalent part, gives one 500 us slot per grid, so 8 ms for the whole screen (125 Hz), and a clock of at least 1 MHz.
 
-### Shades
+### Colours: eight, no shades
 
-- 2026-12-24, first Rust program on the box: the screen lights up from our code, but shades flickered a lot. They were spread over 15 frames, which the 125 Hz scan turns into 8 Hz at best, and frames were computed too slowly with the caches off (the 20 s demo took over a minute).
-- New approach, not seen on the box yet: pure colours are sent once and left alone; a shade repeats its 3 frames within one 500 us slot, which needs about 6,000 frames per second.
-- Second test the same day: 441 frames per second, far too slow for shades (the line driver needs a rewrite). A still heart sent once also flickered and looked dim, so shades are not the only cause.
+**A pixel shows black, red, green, yellow, blue, magenta, cyan or white. Pictures are sent once, when they change.** Brightness has 8 levels, one setting per chip.
+
+Shades by blinking an LED were tried on the box on 2026-12-24 and dropped:
+
+| Test | Sent | Seen |
+|---|---|---|
+| Red heart, main power on | once | steady |
+| Orange heart | 513, 1,596 and 1,833 frames per second | flickers; at the highest speed orange in places, red in others |
+| Orange heart, then orange bars with one grid rewritten per chip, several times faster than a frame | in a loop | both flicker |
+
+- The datasheet (figure 7) lights each grid for one 500 us slot every 8 ms, with its data held for the whole slot. Our reading: an LED takes a new value at most 125 times per second, so sending faster cannot help. The bars agree: with speed as the only problem they would have been steady.
+- A shade spread over several scans would blink at 62 Hz or less, and the three chips run on their own clocks, with no way to read where they are in their scan.
+- The original firmware refuses a colour above 7 (`0x802D5C`) and also sends a picture only when it changes.
 
 ### Main power
 
@@ -48,16 +58,7 @@ Chip 2 has its clock and its data in different GPIO banks, so they cannot change
 
 ### Speed
 
-Measured on the box on 2026-12-24. The red heart, sent once, is steady; the orange one still flickers.
-
-| Driver and clock | Pin writes per ms | Frames per second |
-|---|---|---|
-| Second driver, USB boot clock | not measured | 513 |
-| Third driver (6 writes per bit), USB boot clock | 2,240 | 1,596 |
-| Same, processor in fast mode | 2,368 | 1,833 |
-
-- A pin write takes about 430 ns and the processor hardly changes it: the bus of the pins is the limit. The next test uses 5 writes per bit and the original application's clock.
-- At 1,833 frames per second a slot sees about one frame: the heart was orange in places and red in others. So the picture does follow frames sent between two scans.
+A pin write takes about 430 ns at the USB boot clock (2,240 per ms), and 2,368 per ms with the processor twice as fast: the bus of the pins is the limit. A whole picture takes about 0.6 ms, against 8 ms for a scan.
 
 ### Processor clock
 
@@ -70,4 +71,4 @@ Measured on the box on 2026-12-24. The red heart, sent once, is steady; the oran
 | 15 | fast mode: processor at PLL / (A + 1), 120 MHz in USB boot. Works on the box |
 | 20:17 | A (1 in USB boot). Without fast mode the processor gets half of PLL / (A + 1), 60 MHz in USB boot |
 
-The original application starts with `0x8B6980(228 MHz)`: N = 12, A = 0, so 114 MHz without fast mode. `ram-demo` does the same and puts the USB boot value back at the end. Not tried on the box yet.
+The original application starts with `0x8B6980(228 MHz)`: N = 12, A = 0, so 114 MHz without fast mode. Tried once from RAM on 2026-12-24: the two scenes were shown, but the tool then stopped on a USB pipe error before reading the speeds. Cause not known: the clock change, or the tool speaking to the box while the program ran. `ram-demo` no longer changes the clock and the tool now waits for the program to end.

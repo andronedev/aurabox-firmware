@@ -1,5 +1,5 @@
 """Run a program on a fake box that stays silent while it runs: python3 tests/test_run.py"""
-import struct, sys, time
+import errno, struct, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
@@ -9,10 +9,15 @@ import backup_flash as bf, run_ram
 
 
 class Fake:
-    def __init__(self, duration): self.ram, self.q, self.data, self.busy, self.duration = {}, [], None, 0, duration
+    def __init__(self, duration, stalls=0):
+        self.ram, self.q, self.data, self.busy, self.duration, self.stalls, self.halted = {}, [], None, 0, duration, stalls, set()
+
+    def clear_halt(self, ep): self.halted.discard(ep)
 
     def write(self, ep, b, t):
-        if time.time() < self.busy: return
+        if time.time() < self.busy: raise SystemExit("spoke to the box while the program was running")
+        if self.busy and self.stalls: self.stalls -= 1; self.halted = {3, 0x82}
+        if ep in self.halted: raise usb.core.USBError("Pipe error", errno=errno.EPIPE)
         if self.data: a, tag = self.data; self.ram[a] = bytes(b); self.data = None; self.q = [struct.pack("<4sIIB", b"USBS", tag, 0, 0)]; return
         tag, = struct.unpack_from("<I", b, 4); c = b[15:]; a, n = struct.unpack_from("<II", c, 5); ok = struct.pack("<4sIIB", b"USBS", tag, 0, 0)
         if c[1] == 0x01: self.q = [b"ANYKA DESIGNE", ok]
@@ -28,10 +33,18 @@ class Fake:
 
 
 program = bytes(i * 7 % 251 for i in range(9000))
-fake = Fake(3); run_ram.run(bf.Loader(fake, 3, 0x82), program)
-assert b"".join(fake.ram[a] for a in sorted(fake.ram))[:9000] == program
-run_ram.LONGEST = 3
-try: run_ram.run(bf.Loader(Fake(60), 3, 0x82), program)
+for stalls in (0, 1):
+    fake = Fake(1, stalls); run_ram.run(bf.Loader(fake, 3, 0x82), program, 1.1)
+    assert b"".join(fake.ram[a] for a in sorted(fake.ram))[:9000] == program and not fake.stalls
+
+
+class Dead(Fake):
+    def write(self, ep, b, t):
+        if not self.busy: super().write(ep, b, t)
+
+
+run_ram.LATE = 3
+try: run_ram.run(bf.Loader(Dead(60), 3, 0x82), program, 1)
 except RuntimeError as e: print("caught:", e)
 else: raise SystemExit("not caught")
 print("all tests passed")

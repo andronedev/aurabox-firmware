@@ -1,9 +1,9 @@
-"""Run a program from the Aurabox's RAM: run_ram.py [program.bin]
+"""Run a program from the Aurabox's RAM: run_ram.py [program.bin] [seconds it lasts]
 
 Nothing is written to the flash: switching the box off brings the original
 firmware back. The box answers again once the program returns.
 """
-import struct, sys, time
+import errno, sys, time
 from pathlib import Path
 
 import usb.core
@@ -13,34 +13,38 @@ from backup_flash import Loader, prepare
 from read_boot import IDENTIFY, connect
 
 DEMO = Path(__file__).parent.parent / "firmware/target/ram-demo.bin"
-LONGEST = 60
-REPORT = 0x80FFC0
+DEMO_SECONDS = 24
+LATE = 40
 
 
-def run(box, program):
+def run(box, program, seconds):
     prepare(box, program)
-    print("running, watch the screen", flush=True)
+    print(f"running for about {seconds} s, watch the screen", flush=True)
     box.run()
-    start = time.time()
-    while time.time() - start < LONGEST:
-        time.sleep(2)
+    time.sleep(seconds)  # the box cannot answer before the program returns: leave its USB port alone
+    deadline = time.time() + LATE
+    while time.time() < deadline:
         try:
             if box.read_cmd(IDENTIFY, 13) == b"ANYKA DESIGNE":
-                print(f"finished in about {time.time() - start:.0f} s, the box answers again")
-                clock, spins, writes, frames, grids = struct.unpack("<5I", box.memory(REPORT, 64)[:20])
-                print(f"clock {clock:#010x}, {spins} spins and {writes} pin writes per ms")
-                print(f"1: {frames} frames per second; 2: {grids} grids per second")
+                print("finished, the box answers again")
                 return
         except usb.core.USBTimeoutError:
             pass
+        except usb.core.USBError as e:
+            if e.errno != errno.EPIPE:
+                raise
+            box.dev.clear_halt(box.ep_out)
+            box.dev.clear_halt(box.ep_in)
+        time.sleep(1)
     raise RuntimeError("the program did not return; switch the box off and on")
 
 
 def main():
     program = (Path(sys.argv[1]) if len(sys.argv) > 1 else DEMO).read_bytes()
+    seconds = float(sys.argv[2]) if len(sys.argv) > 2 else DEMO_SECONDS
     dev = connect()
     try:
-        run(Loader(dev, 0x03, 0x82), program)
+        run(Loader(dev, 0x03, 0x82), program, seconds)
     except (RuntimeError, usb.core.USBError) as e:
         sys.exit(f"stopped: {e}")
     finally:

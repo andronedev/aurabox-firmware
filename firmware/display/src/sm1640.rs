@@ -18,7 +18,8 @@ pub trait Lines {
     fn stop(&mut self);
 }
 
-/// Shared by every LED of a chip, from 0 to 7.
+/// Shared by every LED of a chip, from 0 to 7: lit for 1, 2, 4, 10, 11, 12, 13 or
+/// 14 sixteenths of their slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Brightness(u8);
 
@@ -38,21 +39,14 @@ impl<L: Lines> Sm1640<L> {
         chips
     }
 
-    /// The chips keep the frame and refresh the LEDs by themselves.
-    pub fn show(&mut self, chips: &Frame) {
+    /// The chips keep the frame and refresh the LEDs by themselves: send a picture
+    /// once, when it changes.
+    pub fn show(&mut self, frame: &Frame) {
         self.0.start();
         self.0.send([ADDRESS_0; CHIPS]);
         for grid in 0..GRIDS {
-            self.0.send([chips[0][grid], chips[1][grid], chips[2][grid]]);
+            self.0.send([frame[0][grid], frame[1][grid], frame[2][grid]]);
         }
-        self.0.stop();
-    }
-
-    /// Rewrites a single grid, about eight times faster than a frame.
-    pub fn show_grid(&mut self, grid: u8, bytes: [u8; CHIPS]) {
-        self.0.start();
-        self.0.send([ADDRESS_0 | grid; CHIPS]);
-        self.0.send(bytes);
         self.0.stop();
     }
 

@@ -1,4 +1,4 @@
-use display::{Brightness, CHIPS, Canvas, GRIDS, Lines, Rgb, SHADES, SIZE, Sm1640};
+use display::{Brightness, CHIPS, Canvas, Color, GRIDS, Lines, SIZE, Sm1640};
 
 /// Receives messages the way the chips do.
 #[derive(Default)]
@@ -21,9 +21,9 @@ impl Lines for &mut Chips {
         let message = std::mem::take(&mut self.message);
         match message[0] {
             [0x40, 0x40, 0x40] => assert_eq!(message.len(), 1),
-            [first, second, third] if first & 0xC0 == 0xC0 => {
-                assert!(first == second && second == third);
-                for (grid, bytes) in (usize::from(first & 0x0F)..).zip(&message[1..]) {
+            [0xC0, 0xC0, 0xC0] => {
+                assert_eq!(message.len(), 1 + GRIDS);
+                for (grid, bytes) in message[1..].iter().enumerate() {
                     for (memory, byte) in self.memory.iter_mut().zip(bytes) {
                         memory[grid] = *byte;
                     }
@@ -44,28 +44,14 @@ fn lit(memory: &[[u8; GRIDS]; CHIPS], x: usize, y: usize) -> [bool; 3] {
 fn every_pixel_reaches_its_led_and_no_other() {
     for target in 0..SIZE * SIZE {
         let (tx, ty) = (target % SIZE, target / SIZE);
-        let canvas = Canvas::from_fn(|x, y| if (x, y) == (tx, ty) { Rgb::new(SHADES, 0, SHADES) } else { Rgb::BLACK });
+        let canvas = Canvas::from_fn(|x, y| if (x, y) == (tx, ty) { Color::Magenta } else { Color::Black });
         let mut chips = Chips::default();
-        Sm1640::new(&mut chips).show(&canvas.frames()[0]);
+        Sm1640::new(&mut chips).show(&canvas.frame());
         for y in 0..SIZE {
             for x in 0..SIZE {
                 let on = (x, y) == (tx, ty);
                 assert_eq!(lit(&chips.memory, x, y), [on, false, on], "pixel {x},{y} for {tx},{ty}");
             }
-        }
-    }
-}
-
-#[test]
-fn a_grid_changes_alone() {
-    let canvas = Canvas::from_fn(|_, _| Rgb::RED);
-    let mut chips = Chips::default();
-    let mut screen = Sm1640::new(&mut chips);
-    screen.show(&canvas.frames()[0]);
-    screen.show_grid(1, [0xFF; CHIPS]);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            assert_eq!(lit(&chips.memory, x, y), [true, y % 4 == 0 && x > 1, false], "pixel {x},{y}");
         }
     }
 }
@@ -80,16 +66,18 @@ fn power_and_brightness_reach_every_chip() {
 }
 
 #[test]
-fn a_shade_is_lit_for_that_share_of_the_frames() {
-    for level in 0..=SHADES {
-        let frames = Canvas::from_fn(|_, _| Rgb::new(level, SHADES - level, 0)).frames();
-        let count = [0, 1, 2].map(|channel| frames.iter().filter(|frame| lit(frame, 4, 7)[channel]).count());
-        assert_eq!(count, [usize::from(level), usize::from(SHADES - level), 0]);
+fn each_colour_lights_its_own_leds() {
+    let expected = [
+        (Color::Black, [false, false, false]),
+        (Color::Red, [true, false, false]),
+        (Color::Green, [false, true, false]),
+        (Color::Yellow, [true, true, false]),
+        (Color::Blue, [false, false, true]),
+        (Color::Magenta, [true, false, true]),
+        (Color::Cyan, [false, true, true]),
+        (Color::White, [true, true, true]),
+    ];
+    for (color, leds) in expected {
+        assert_eq!(lit(&Canvas::from_fn(|_, _| color).frame(), 4, 7), leds, "{color:?}");
     }
-}
-
-#[test]
-fn pure_colours_need_a_single_frame() {
-    let frames = Canvas::from_fn(|x, _| if x % 2 == 0 { Rgb::WHITE } else { Rgb::RED }).frames();
-    assert!(frames.iter().all(|frame| *frame == frames[0]));
 }
