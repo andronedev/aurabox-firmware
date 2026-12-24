@@ -36,6 +36,11 @@ The TM1640 datasheet, taken as the equivalent part, gives one 500 us slot per gr
 
 - 2026-12-24, first Rust program on the box: the screen lights up from our code, but shades flickered a lot. They were spread over 15 frames, which the 125 Hz scan turns into 8 Hz at best, and frames were computed too slowly with the caches off (the 20 s demo took over a minute).
 - New approach, not seen on the box yet: pure colours are sent once and left alone; a shade repeats its 3 frames within one 500 us slot, which needs about 6,000 frames per second.
+- Second test the same day: 441 frames per second, far too slow for shades (the line driver needs a rewrite). A still heart sent once also flickered and looked dim, so shades are not the only cause.
+
+### Main power, to confirm
+
+GPIO 41 is the lead for the flicker of a still picture. The original firmware raises it at switch-on and lowers it at switch-off, and USB boot starts before it is raised, so both tests ran without it. `ram-demo` now shows the same heart at full brightness without it (1), then with it (2).
 
 ## Open
 

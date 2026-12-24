@@ -54,6 +54,16 @@ pub fn delay_ms(ms: u32) {
     }
 }
 
+/// GPIO 41. The original firmware raises it when the box switches on and lowers
+/// it when it switches off (application `0x8888F2`, `0x88896A`), but USB boot
+/// starts before that. What it feeds is a guess until seen on the box.
+pub fn set_main_power(on: bool) {
+    const PIN: u32 = 1 << (41 - 32);
+    modify(PINMUX_B, 0b11 << 27, 0);
+    if on { modify(BANKS[1].output, 0, PIN) } else { modify(BANKS[1].output, PIN, 0) }
+    modify(BANKS[1].input, PIN, 0);
+}
+
 fn spin(turns: u32) {
     for _ in 0..turns {
         // SAFETY: does nothing; it only keeps the loop.

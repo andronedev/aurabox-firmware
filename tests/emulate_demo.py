@@ -32,7 +32,7 @@ def lines_changed():
                 if m[0] == 0xC0:
                     if len(m) != 16: errors.append(f"frame of {len(m)} bytes")
                     c.memory[: len(m) - 1] = m[1:]
-                    if i == 2: scenes.append((now, tuple(tuple(x.memory) for x in chips)))
+                    if i == 2: scenes.append((now, tuple(tuple(x.memory) for x in chips), pin(41)))
                 elif m[0] != 0x40: c.control = m[0]
         elif clock and not c.clock:
             c.bits.append(data)
@@ -80,5 +80,5 @@ def draw(memory):
 kept = [s for i, s in enumerate(scenes) if i == 0 or s[1] != scenes[i - 1][1]]
 print(f"returned after {now / 1e6:.1f} s, {len(scenes)} frames sent, {len(kept)} changes, controls {[hex(c.control) for c in chips]}")
 print("report", struct.unpack("<2I", mu.mem_read(0x80FFC0, 8)))
-for i in (1, 2, 3, -2, -1): print(f"at {kept[i][0] / 1e6:.2f} s"); draw(kept[i][1])
+for t, memory, power in kept[:6]: print(f"at {t / 1e6:.2f} s, main power {power}"); draw(memory)
 if errors: sys.exit(f"errors: {sorted(set(errors))[:5]}")
