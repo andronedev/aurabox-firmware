@@ -125,7 +125,7 @@ fn forest(now: u32) -> Canvas {
     let step = (now / 400) as usize;
     const PATH: [(usize, usize); 8] = [(5, 1), (6, 0), (7, 1), (8, 2), (9, 1), (8, 0), (6, 1), (5, 2)];
     let (x, y) = PATH[step % PATH.len()];
-    if step % 5 != 0 {
+    if !step.is_multiple_of(5) {
         canvas.set(x, y, Color::White);
     }
     canvas

@@ -56,7 +56,7 @@ impl Resampler {
         };
         let (here, after) = (filter(&ROWS[row]) >> 4, filter(&ROWS[row + 1]) >> 4);
         // The difference between two rows is small: 16 bits hold it once shifted.
-        let mixed = here + (((after - here) >> 8) * between >> (SHIFT - 8));
+        let mixed = here + ((((after - here) >> 8) * between) >> (SHIFT - 8));
         ((mixed + (1 << 10)) >> 11).clamp(i16::MIN.into(), i16::MAX.into()) as i16
     }
 }

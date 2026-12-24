@@ -25,8 +25,8 @@ pub fn sample(i: u32) -> Option<i16> {
 /// Sine of a phase in 65536ths of a turn, from a parabola corrected once: 0.1 % off.
 fn sine(phase: u32) -> i32 {
     let x = phase as i16 as i32;
-    let y = (x * (32_768 - x.abs()) >> 13).clamp(-32_768, 32_767);
-    y + ((y * y.abs() / 32_768 - y) * 7_373 >> 15)
+    let y = ((x * (32_768 - x.abs())) >> 13).clamp(-32_768, 32_767);
+    y + (((y * y.abs() / 32_768 - y) * 7_373) >> 15)
 }
 
 #[cfg(test)]

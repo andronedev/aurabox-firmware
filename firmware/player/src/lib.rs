@@ -237,7 +237,7 @@ impl Player {
         // The packets come in bursts: only the length over about four seconds means something.
         let weight = (samples as i64 * 16) / i64::from(self.output_rate / 256);
         let (now, average) = (i64::from(self.waiting()) << 8, i64::from(self.average));
-        self.average = (average + ((now - average) * weight >> 14)) as u32;
+        self.average = (average + (((now - average) * weight) >> 14)) as u32;
         let excess = (i64::from(self.average >> 8) - i64::from(target)).clamp(-(1 << 20), 1 << 20);
         // A line too long or too short by half asks for the most.
         let correction = (excess * MOST * 2 / i64::from(target)).clamp(-MOST, MOST);

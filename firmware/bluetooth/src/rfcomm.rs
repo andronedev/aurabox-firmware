@@ -39,6 +39,12 @@ pub struct Serial {
     granted: u8,
 }
 
+impl Default for Serial {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Serial {
     pub const fn new() -> Self {
         Self { is_open: false, port: PORT << 1, frame: 127, credits: 0, granted: 0 }

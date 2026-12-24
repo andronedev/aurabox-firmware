@@ -30,13 +30,27 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 
 In standby any button wakes the box, and so do the home and music that starts.
 
-## Red digits at the start
+## Red digits
 
 | Digit | Meaning |
 |---|---|
 | 1 | the radio does not answer |
 | 2 | its patch is not where expected in the flash |
 | 4 | the sound converter did not open |
+| 5 | it crashed or hung, and gives the box back |
+
+## When it goes wrong
+
+A program from RAM that hangs would leave a dead box until the power is cut, with nothing to learn from it. So `board::rescue` abandons it and `main` goes on: sound off, radio off, red 5, log kept, box back in USB boot.
+
+| Caught | How |
+|---|---|
+| unknown instruction, no code or no memory there | the processor's exceptions; a Rust panic is built as an unknown instruction |
+| 10 s without a turn of the main loop | the tick |
+| an interrupt of the radio that never ends | cut after 500 in half a millisecond, the tick goes on alone (`RadioStorms`) |
+| a tick that does not come | nothing is started (`NoTick`) |
+
+The log then has `Crash`, `CrashPlace` and the last calls (`CrashTrail`): addresses to look up in the program of the same build with `llvm-objdump -d -C`.
 
 ## Commands
 
@@ -73,7 +87,7 @@ It is nearly full: `build.sh` prints the sizes, and the log ends with the bytes 
 | Processor, music | 60 % in SBC, 66 % in AAC at 48 kHz, counting two cycles per instruction |
 | Processor, standby | 0.5 % |
 | Pure 1 kHz note | everything else 58 to 61 dB below, at half volume |
-| Stack never used | 832 bytes |
+| Stack never used | 1.4 KB in AAC, 2.6 KB in SBC |
 
 The emulator follows what these pages say of the chip. It proves the program, not the pages.
 
@@ -81,4 +95,4 @@ The emulator follows what these pages say of the chip. It proves the program, no
 
 1. Start the box in USB boot: plugged into the Mac, off, hold **play** and press **power**.
 2. `sudo /opt/homebrew/bin/python3 tools/run_ram.py speaker`
-3. To end, hold minus and plus together until the screen goes dark, then press Enter. The log is printed and kept in `dumps/`; the phones come back at the next run.
+3. To end, hold minus and plus together until the screen goes dark, then press Enter. After a red 5, press Enter too. The log is printed and kept in `dumps/`; the phones come back at the next run.

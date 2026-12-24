@@ -64,7 +64,7 @@ impl Shaper {
 
             // The gain follows the wish over about 6 ms: a jump would click.
             self.gain += (self.wanted - self.gain) >> 8;
-            let mut out = (i64::from(y) * i64::from(self.gain) >> (26 + EXTRA)) as i32;
+            let mut out = ((i64::from(y) * i64::from(self.gain)) >> (26 + EXTRA)) as i32;
             if fade < FADE {
                 out = out * fade / FADE;
                 fade += 1;

@@ -64,6 +64,12 @@ impl Analyser {
     }
 }
 
+impl Default for Analyser {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Twice the logarithm in base 2, rounded down: steps of 3 dB.
 fn half_octaves(value: u32) -> i32 {
     let Some(log) = value.checked_ilog2() else { return 0 };

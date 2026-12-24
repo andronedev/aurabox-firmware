@@ -63,6 +63,12 @@ pub struct Remote {
     volume: u8,
 }
 
+impl Default for Remote {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Remote {
     pub const fn new() -> Self {
         Self { label: 0, volume_label: None, volume: 0 }

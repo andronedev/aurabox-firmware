@@ -495,11 +495,9 @@ impl Host {
                     self.out.with_handle(hci::DISCONNECT, handle, &[error::AUTHENTICATION_FAILURE]);
                 }
             }
-            event::HARDWARE_ERROR => {
-                if !self.is_lost {
-                    self.is_lost = true;
-                    app.notice(Notice::Lost);
-                }
+            event::HARDWARE_ERROR if !self.is_lost => {
+                self.is_lost = true;
+                app.notice(Notice::Lost);
             }
             _ => {}
         }

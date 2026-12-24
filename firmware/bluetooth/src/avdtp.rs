@@ -99,6 +99,12 @@ pub struct Sink {
     label: u8,
 }
 
+impl Default for Sink {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Sink {
     pub const fn new() -> Self {
         Self { state: State::Idle, endpoint: 0, information: [0; 12], information_length: 0, label: 0 }

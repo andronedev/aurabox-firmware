@@ -76,7 +76,7 @@ def run_speaker(box, program, wait=input):
     box.load(speaker_log.SAVED, phones.ljust(speaker_log.SAVED_SIZE, b"\0"))
     prepare(box, program, SPEAKER)
     box.run(SPEAKER)
-    print("the speaker runs. To end: hold minus and plus together until the screen goes dark.", flush=True)
+    print("the speaker runs. To end: hold minus and plus together until the screen goes dark. A red 5: it stopped by itself.", flush=True)
     wait("then press Enter here ")
     wait_for_answer(box)
 
