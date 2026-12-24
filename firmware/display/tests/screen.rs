@@ -1,51 +1,37 @@
 use display::{Brightness, CHIPS, Canvas, GRIDS, Lines, Rgb, SHADES, SIZE, Sm1640};
 
-/// Decodes the lines the way the chips do.
+/// Receives messages the way the chips do.
 #[derive(Default)]
 struct Chips {
-    clock: bool,
-    data: [bool; CHIPS],
-    shift: [(u8, u8); CHIPS],
-    message: [Vec<u8>; CHIPS],
+    message: Vec<[u8; CHIPS]>,
     memory: [[u8; GRIDS]; CHIPS],
     control: [u8; CHIPS],
 }
 
 impl Lines for &mut Chips {
-    fn clock(&mut self, high: bool) {
-        if high && !self.clock {
-            for chip in 0..CHIPS {
-                let (byte, count) = self.shift[chip];
-                let (byte, count) = (byte | u8::from(self.data[chip]) << count, count + 1);
-                self.shift[chip] = if count == 8 {
-                    self.message[chip].push(byte);
-                    (0, 0)
-                } else {
-                    (byte, count)
-                };
-            }
-        }
-        self.clock = high;
+    fn start(&mut self) {
+        assert!(self.message.is_empty());
     }
 
-    fn data(&mut self, high: [bool; CHIPS]) {
-        for chip in 0..CHIPS {
-            if self.clock && self.data[chip] != high[chip] {
-                let message = std::mem::take(&mut self.message[chip]);
-                self.shift[chip] = (0, 0);
-                if high[chip] {
-                    match message[0] {
-                        0x40 => assert_eq!(message.len(), 1),
-                        0xC0 => self.memory[chip].copy_from_slice(&message[1..]),
-                        control => self.control[chip] = control,
+    fn send(&mut self, bytes: [u8; CHIPS]) {
+        self.message.push(bytes);
+    }
+
+    fn stop(&mut self) {
+        let message = std::mem::take(&mut self.message);
+        match message[0] {
+            [0x40, 0x40, 0x40] => assert_eq!(message.len(), 1),
+            [0xC0, 0xC0, 0xC0] => {
+                assert_eq!(message.len(), 1 + GRIDS);
+                for (grid, bytes) in message[1..].iter().enumerate() {
+                    for (memory, byte) in self.memory.iter_mut().zip(bytes) {
+                        memory[grid] = *byte;
                     }
                 }
             }
+            control => self.control = control,
         }
-        self.data = high;
     }
-
-    fn settle(&mut self) {}
 }
 
 /// The original firmware's layout (stage 1, 0x802D3C and 0x802EA4), written independently.

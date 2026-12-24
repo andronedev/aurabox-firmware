@@ -10,12 +10,12 @@ const ADDRESS_0: u8 = 0xC0;
 const DISPLAY_OFF: u8 = 0x80;
 const DISPLAY_ON: u8 = 0x88;
 
-/// The clock and data lines of the three chips, driven together.
+/// The two-wire bus of the three chips, which are driven together.
 pub trait Lines {
-    fn clock(&mut self, high: bool);
-    fn data(&mut self, high: [bool; CHIPS]);
-    /// Waits until the chips have seen the last change (half a clock period).
-    fn settle(&mut self);
+    fn start(&mut self);
+    /// One byte per chip, lowest bit first.
+    fn send(&mut self, bytes: [u8; CHIPS]);
+    fn stop(&mut self);
 }
 
 /// Shared by every LED of a chip, from 0 to 7.
@@ -32,10 +32,7 @@ impl Brightness {
 pub struct Sm1640<L>(L);
 
 impl<L: Lines> Sm1640<L> {
-    pub fn new(mut lines: L) -> Self {
-        lines.data([true; CHIPS]);
-        lines.clock(true);
-        lines.settle();
+    pub fn new(lines: L) -> Self {
         let mut chips = Self(lines);
         chips.command(WRITE_AUTO_INCREMENT);
         chips
@@ -43,12 +40,12 @@ impl<L: Lines> Sm1640<L> {
 
     /// The chips keep the frame and refresh the LEDs by themselves.
     pub fn show(&mut self, chips: &Frame) {
-        self.start();
-        self.byte([ADDRESS_0; CHIPS]);
+        self.0.start();
+        self.0.send([ADDRESS_0; CHIPS]);
         for grid in 0..GRIDS {
-            self.byte([chips[0][grid], chips[1][grid], chips[2][grid]]);
+            self.0.send([chips[0][grid], chips[1][grid], chips[2][grid]]);
         }
-        self.stop();
+        self.0.stop();
     }
 
     pub fn on(&mut self, brightness: Brightness) {
@@ -60,34 +57,8 @@ impl<L: Lines> Sm1640<L> {
     }
 
     fn command(&mut self, command: u8) {
-        self.start();
-        self.byte([command; CHIPS]);
-        self.stop();
-    }
-
-    fn start(&mut self) {
-        self.0.data([false; CHIPS]);
-        self.0.settle();
-        self.0.clock(false);
-        self.0.settle();
-    }
-
-    fn stop(&mut self) {
-        self.0.data([false; CHIPS]);
-        self.0.settle();
-        self.0.clock(true);
-        self.0.settle();
-        self.0.data([true; CHIPS]);
-        self.0.settle();
-    }
-
-    fn byte(&mut self, bytes: [u8; CHIPS]) {
-        for bit in 0..8 {
-            self.0.data(bytes.map(|byte| byte >> bit & 1 == 1));
-            self.0.settle();
-            self.0.clock(true);
-            self.0.settle();
-            self.0.clock(false);
-        }
+        self.0.start();
+        self.0.send([command; CHIPS]);
+        self.0.stop();
     }
 }

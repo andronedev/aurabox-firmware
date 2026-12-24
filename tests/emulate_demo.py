@@ -34,6 +34,7 @@ def lines_changed():
                     c.memory[: len(m) - 1] = m[1:]
                     if i == 2: scenes.append((now, tuple(tuple(x.memory) for x in chips), pin(41)))
                 elif m[0] != 0x40: c.control = m[0]
+                if len(m) not in (1, 16): errors.append(f"message of {len(m)} bytes")
         elif clock and not c.clock:
             c.bits.append(data)
             if len(c.bits) == 8: c.message.append(sum(b << n for n, b in enumerate(c.bits))); c.bits = []
@@ -81,4 +82,5 @@ kept = [s for i, s in enumerate(scenes) if i == 0 or s[1] != scenes[i - 1][1]]
 print(f"returned after {now / 1e6:.1f} s, {len(scenes)} frames sent, {len(kept)} changes, controls {[hex(c.control) for c in chips]}")
 print("report", struct.unpack("<2I", mu.mem_read(0x80FFC0, 8)))
 for t, memory, power in kept[:6]: print(f"at {t / 1e6:.2f} s, main power {power}"); draw(memory)
+print("colours of the last cycle:", ["".join(".RGYBMCW"[sum((m[2][0 * 3 + k] >> 4 & 1) << k for k in range(3))]) for _, m, _ in scenes[-6:]])
 if errors: sys.exit(f"errors: {sorted(set(errors))[:5]}")

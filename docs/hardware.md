@@ -38,14 +38,10 @@ The TM1640 datasheet, taken as the equivalent part, gives one 500 us slot per gr
 - New approach, not seen on the box yet: pure colours are sent once and left alone; a shade repeats its 3 frames within one 500 us slot, which needs about 6,000 frames per second.
 - Second test the same day: 441 frames per second, far too slow for shades (the line driver needs a rewrite). A still heart sent once also flickered and looked dim, so shades are not the only cause.
 
-### Main power, to confirm
+### Main power
 
-GPIO 41 is the lead for the flicker of a still picture. The original firmware raises it at switch-on and lowers it at switch-off, and USB boot starts before it is raised, so both tests ran without it. `ram-demo` now shows the same heart at full brightness without it (1), then with it (2).
+**GPIO 41 must be high before the screen is used.** The original firmware raises it at switch-on and lowers it at switch-off; USB boot starts before that, so a program run from RAM has to raise it. Compared on the box on 2026-12-24, same still heart at full brightness: better with it than without. What else it feeds is not known.
 
-## Open
+### Line order
 
-- Does it stay on for hours when idle, plugged in, screen off?
-- Can it be woken after a full power-off? Not expected over Bluetooth.
-- Commands only the original app or the flash content would reveal.
-
-Sources: download.divoom.com (`aurabox-Specification.rar`, `aurabox-fcc-CE-rohs.rar`), github.com/4serega/aurabox-web, derHeinz/divoom-adapter, d03n3rfr1tz3/hass-divoom.
+Chip 2 has its clock and its data in different GPIO banks, so they cannot change together: lower the clock first, then change the data. Otherwise the chip sees a start or a stop.

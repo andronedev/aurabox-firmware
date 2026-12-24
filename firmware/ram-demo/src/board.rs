@@ -54,9 +54,9 @@ pub fn delay_ms(ms: u32) {
     }
 }
 
-/// GPIO 41. The original firmware raises it when the box switches on and lowers
-/// it when it switches off (application `0x8888F2`, `0x88896A`), but USB boot
-/// starts before that. What it feeds is a guess until seen on the box.
+/// GPIO 41. The original firmware raises it at switch-on and lowers it at
+/// switch-off, but USB boot starts before that. Without it the screen is dim and
+/// flickers, even on a still picture (seen on the box).
 pub fn set_main_power(on: bool) {
     const PIN: u32 = 1 << (41 - 32);
     modify(PINMUX_B, 0b11 << 27, 0);
@@ -64,6 +64,7 @@ pub fn set_main_power(on: bool) {
     modify(BANKS[1].input, PIN, 0);
 }
 
+#[inline(always)]
 fn spin(turns: u32) {
     for _ in 0..turns {
         // SAFETY: does nothing; it only keeps the loop.
@@ -113,46 +114,85 @@ const fn masks(pins: [u8; CHIPS]) -> [u32; 2] {
     masks
 }
 
+const CLOCK: [u32; 2] = masks(CLOCK_PINS);
+const DATA: [u32; 2] = masks(DATA_PINS);
+
 /// The lines of the LED drivers.
 pub struct Leds {
-    half_period: u32,
+    /// Turns of `spin` that hold a level for the 400 ns the chips ask for.
+    hold: u32,
+    /// The other pins of each bank, kept as they were when the message started.
+    others: [u32; 2],
 }
 
 impl Leds {
-    const CLOCK: [u32; 2] = masks(CLOCK_PINS);
-    const DATA: [u32; 2] = masks(DATA_PINS);
-
     pub fn claim(spins_per_ms: u32) -> Self {
         // Pins 48-50, 1 and 6, then 38, as plain GPIO.
         modify(PINMUX_A, 0b111 << 5 | 0b11 << 17 | 0b11 << 19, 0);
         modify(PINMUX_B, 0b111 << 19, 0);
-        for (bank, (clock, data)) in BANKS.iter().zip(Self::CLOCK.into_iter().zip(Self::DATA)) {
-            modify(bank.output, 0, clock | data);
-            modify(bank.input, clock | data, 0);
+        for (bank, pins) in BANKS.iter().zip([CLOCK[0] | DATA[0], CLOCK[1] | DATA[1]]) {
+            modify(bank.output, 0, pins);
+            modify(bank.input, pins, 0);
         }
-        // 500 ns, the chips' rated 1 MHz clock.
-        Self { half_period: spins_per_ms / 2_000 + 1 }
+        Self { hold: spins_per_ms / 2_500 + 1, others: [0; 2] }
+    }
+
+    #[inline(always)]
+    fn set(&self, pins: [u32; 2]) {
+        for ((bank, pins), others) in BANKS.iter().zip(pins).zip(self.others) {
+            // SAFETY: a GPIO output register, driven by the single thread that runs here.
+            unsafe { write_volatile(bank.output as *mut u32, others | pins) }
+        }
+    }
+
+    #[inline(always)]
+    fn hold(&self, pins: [u32; 2]) {
+        self.set(pins);
+        spin(self.hold);
     }
 }
 
+/// `bits` holds the next bit of each chip in its lowest position.
+#[inline(always)]
+fn data_pins(bits: [u32; CHIPS]) -> [u32; 2] {
+    let mut pins = [0; 2];
+    for (bit, pin) in bits.into_iter().zip(DATA_PINS) {
+        pins[usize::from(pin / 32)] |= (bit & 1) << (pin % 32);
+    }
+    pins
+}
+
+#[inline(always)]
+fn with_clock(pins: [u32; 2]) -> [u32; 2] {
+    [pins[0] | CLOCK[0], pins[1] | CLOCK[1]]
+}
+
 impl Lines for Leds {
-    fn clock(&mut self, high: bool) {
-        for (bank, mask) in BANKS.iter().zip(Self::CLOCK) {
-            if high { modify(bank.output, 0, mask) } else { modify(bank.output, mask, 0) }
+    fn start(&mut self) {
+        for (others, (bank, pins)) in self.others.iter_mut().zip(BANKS.iter().zip(with_clock(DATA))) {
+            // SAFETY: as in `set`.
+            *others = unsafe { read_volatile(bank.output as *const u32) } & !pins;
+        }
+        self.hold(with_clock([0; 2]));
+        self.set([0; 2]);
+    }
+
+    fn send(&mut self, bytes: [u8; CHIPS]) {
+        let mut bits = bytes.map(u32::from);
+        for _ in 0..8 {
+            let pins = data_pins(bits);
+            self.hold(pins);
+            self.hold(with_clock(pins));
+            // The clock falls on its own: a chip with its data in the other bank
+            // would see a start or a stop if both changed in the same step.
+            self.set(pins);
+            bits = bits.map(|bits| bits >> 1);
         }
     }
 
-    fn data(&mut self, high: [bool; CHIPS]) {
-        let mut set = [0; 2];
-        for (pin, high) in DATA_PINS.into_iter().zip(high) {
-            set[usize::from(pin / 32)] |= u32::from(high) << (pin % 32);
-        }
-        for ((bank, mask), set) in BANKS.iter().zip(Self::DATA).zip(set) {
-            modify(bank.output, mask, set);
-        }
-    }
-
-    fn settle(&mut self) {
-        spin(self.half_period);
+    fn stop(&mut self) {
+        self.hold([0; 2]);
+        self.hold(with_clock([0; 2]));
+        self.hold(with_clock(DATA));
     }
 }
