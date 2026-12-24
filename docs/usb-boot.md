@@ -26,7 +26,7 @@ The stage 1 header declares the flash as JEDEC `C8 40 16`, `0x400000` bytes (4 M
 
 ## Full flash backup
 
-First run on the box, 2026-12-24: the flash reads, and its first 16 KB match the stage 1 in RAM at 100 %. The identifier command `9F` answered `00 00 00` (cause unknown), so the size now comes from the stage 1 header and is proved by the address wrapping to zero exactly there. The full read is still to do. Simulated box: `python3 tests/test_backup.py`.
+**Done and verified on 2026-12-24**: two full reads, identical, 4,194,304 bytes, sha256 `3596d1cd3fabde1fdeb552467b9d3a396ae615410488a3fef6d25bef76d2a031`, about 2 min 30 s each. The start matches the stage 1 read from RAM. The size comes from the stage 1 header and is proved by the address wrapping to zero exactly there; the identifier command answered `00 00 00` on one run and `c8 40 16` on the next (cause unknown). Simulated box: `python3 tests/test_backup.py`.
 
 The boot ROM has no command to read the flash, only memory. `tools/backup_flash.py` therefore puts a 720-byte program (`tools/flash_reader.c`) in RAM at `0x80C000`, runs it for each 32 KB block, and reads the block back from RAM at `0x818000`. The program knows two flash commands, `9F` (identifier) and `03` (read). Nothing is written to the flash, and switching off erases the program.
 
@@ -42,4 +42,15 @@ Read from the ROM and stage 1 code:
 | A command sent while a program runs is lost: the ROM clears the USB packet again when the program returns | ROM `0x1CA0` |
 | Free RAM used by the tool: `0x80C000`-`0x80C840` and `0x818000`-`0x820000` | outside the ROM's stack |
 
-Since the original firmware makes the jump, a firmware that no longer starts may not offer USB boot by button. Whether the ROM falls back to it by itself when the flash is invalid is the next thing to settle before any write: the ROM code tries SPI, then SD, then USB, which suggests it does.
+## What brings USB boot back
+
+| Situation | USB boot | Source |
+|---|---|---|
+| Original application starts | yes, if one of four inputs is active at power on: GPIO 16, 15 or 0 low, or GPIO 2 high | application `0x8997FE`-`0x899870` |
+| Flash blank or without the `SUPERNNC` header | yes, by itself: the ROM tries SPI, then SD, then USB | ROM `0x1E4`, `0x60C`, `0xFCC` |
+| Header valid, stage 1 intact, application broken | **no**: the button test lives in the application | |
+| Header valid, stage 1 damaged | **no**: the ROM jumps into it | ROM `0x37C` |
+
+Read from the code, not tried on the box, except the first line. In the two "no" cases the way back is to open the box and keep the flash from answering at power on.
+
+So a custom application must test the buttons before anything else, and the first tests should run from RAM, with nothing written.

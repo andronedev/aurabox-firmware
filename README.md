@@ -9,8 +9,8 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 | Control over Bluetooth | works |
 | USB boot mode, box closed | works |
 | Copy of the boot ROM and stage 1 | done |
-| Full flash backup | tool ready, to run on the box |
-| Restore test with the original firmware | to do |
+| Full flash backup | done, two identical reads |
+| Restore test with the original firmware | next |
 | Custom firmware | not started |
 
 ## Rules
@@ -24,6 +24,7 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 
 - [Bluetooth protocol](docs/bluetooth.md)
 - [Hardware](docs/hardware.md)
+- [Original firmware layout](docs/firmware.md)
 - [USB boot mode and flashing](docs/usb-boot.md)
 - [Prior art](docs/prior-art.md)
 
