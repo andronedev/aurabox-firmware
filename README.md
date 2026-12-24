@@ -1,6 +1,6 @@
 # NQNT Aurabox
 
-Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker built on an Anyka AK1052. Goal: a display of the NQNT home that lights up by itself, with its microphone never active.
+Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker built on an Anyka AK1052. Goal: a speaker and display of the NQNT home, better than when it was sold, with its microphone never active.
 
 ## Status
 
@@ -11,7 +11,8 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 | Copy of the boot ROM and stage 1 | done |
 | Full flash backup | done, two identical reads |
 | Restore test with the original firmware | next |
-| Custom firmware in Rust | runs from RAM: screen, buttons, battery and temperature work |
+| Custom firmware in Rust, on the box | runs from RAM: screen, buttons, battery and temperature work |
+| Speaker: phones, SBC and AAC, standby, the home's commands | complete in the emulated box, next on the real one |
 
 ## Rules
 
@@ -23,8 +24,11 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 ## Documentation
 
 - [Firmware architecture and steps](docs/architecture.md)
-- [Bluetooth protocol](docs/bluetooth.md)
+- [The speaker program](docs/speaker.md): what it does, buttons, how to run it
+- [Pairing, codecs and home audio](docs/pairing.md)
+- [Protocol of the original application](docs/bluetooth.md)
 - [Hardware](docs/hardware.md)
+- Registers, read from the original firmware: [radio](docs/radio.md), [sound](docs/audio.md), [power](docs/power.md)
 - [Original firmware layout](docs/firmware.md)
 - [USB boot mode and flashing](docs/usb-boot.md)
 - [Prior art](docs/prior-art.md)
@@ -37,7 +41,9 @@ The tools that talk to the box need pyusb and libusb, and administrator rights o
 |---|---|
 | `tools/read_boot.py` | copies the boot ROM and the start of RAM; run it first |
 | `tools/backup_flash.py` | copies the whole flash twice and compares |
-| `tools/run_ram.py` | runs a Rust program from RAM: `screen` or `inputs` |
+| `tools/run_ram.py` | runs a Rust program from RAM: `screen`, `inputs` or `speaker` |
 | `firmware/build.sh` | tests and builds the Rust firmware |
 | `tools/build.sh` | rebuilds `flash_reader.bin`, the RAM program of the backup |
 | `tests/test_backup.py`, `tests/test_run.py` | run the tools against a simulated box |
+| `tests/emulate.py`, `tests/speaker.py` | run the real programs in an emulated chip, with a simulated phone (unicorn, bumble, ffmpeg) |
+| `tests/bluetooth.py` | runs the Bluetooth host against Bumble |

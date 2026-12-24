@@ -14,4 +14,4 @@ Read from the verified backup of 2026-12-24.
 
 The base `0x829000` comes from the calls into stage 1: 1143 of them land on function starts, against 1 for the next best base.
 
-The application is larger than the RAM and does not run from a flash window as on the Timebox Evo; it is probably loaded on demand through the MMU (not confirmed).
+The application is larger than the RAM: its pages are read from the flash on demand, through the MMU (likely, stage 1 at `0x8080EC`).

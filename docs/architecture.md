@@ -15,18 +15,17 @@ Goal: a box that is better than when it was sold. Rust, the home as first-class 
 | Temperature | likely | the original shows it and a thermistor is on wires; reviewers found it inaccurate, so ours needs a calibration |
 | Stereo | no | one 3 inch driver |
 
-### Bluetooth codecs
+### Bluetooth
 
-| Codec | Verdict |
+| Wish | Verdict |
 |---|---|
-| SBC | yes, mandatory |
-| AAC | likely, fixed-point decoder; best choice for Apple devices |
-| aptX, aptX HD | possible, light decoders |
-| LDAC | to measure: 200 MHz, no floating-point unit, about 160 KB of RAM |
-| LC3 (LE Audio) | no, needs a Bluetooth 5.2 controller |
-| aptX Adaptive and Lossless, LHDC | no, closed |
+| Latest Bluetooth | no: the controller is version 4.0, so no LE Audio, LC3 or Auracast, whatever the firmware |
+| Quick connection | yes, without a code; [how](pairing.md) |
+| SBC, AAC-LC | yes, both written and tested |
+| aptX, LDAC, LHDC | left out: nothing to hear on one 3 inch driver, and Android would prefer them to AAC |
+| Google Fast Pair, Apple's card | no: they need a registration with the maker, not code |
 
-From the home none of them is needed: the box is mono, so uncompressed 48 kHz 16-bit audio is 768 kbit/s, which fits a Bluetooth link with the enhanced data rate (EDR). The radio report says the original *software* had neither EDR nor low energy, basic rate only (1 Mbit/s); step 3 asks the controller itself. Without EDR about 700 kbit/s remain at best, so the link would use a light codec instead.
+From the home, uncompressed 48 kHz audio (768 kbit/s) fits the air but not the serial port of the radio (737 kbit/s): the box will receive mono FLAC, lossless.
 
 ## Real-time path
 
@@ -55,25 +54,30 @@ On mains the box never goes below standby. The home's "off" is standby.
 |---|---|---|
 | `display` | canvas, SM1640 protocol | tested on the Mac |
 | `sensors` | temperature, battery scale, button debounce | tested on the Mac |
-| `ram` | programs run from RAM: `screen`, `inputs`, and the registers they share | the box |
-| later: `hal`, `bluetooth`, `audio`, `link`, `app` | registers; host stack (L2CAP, SDP, AVDTP, AVRCP); decoders and mixer; home protocol; the product | logic tested on the Mac, only `hal` needs the box |
+| `audio` | SBC and AAC-LC decoders, hiding of losses, fixed point | tested on the Mac |
+| `bluetooth` | host: HCI, L2CAP, SDP, AVDTP, AVRCP, RFCOMM, the home's channel | tested on the Mac, and against Bumble |
+| `player` | waiting line, clock following, volume, levels | tested on the Mac |
+| `product` | what the box does: views, buttons, phones, commands | tested on the Mac |
+| `board` | every register: clocks, interrupts, radio, sound, screen, buttons | the box, and the emulator |
+| `ram` | programs run from RAM: `screen`, `inputs`, [`speaker`](speaker.md) | the box, and the emulator |
 
-Two rules keep the microphone off: no hands-free profile in `bluetooth`, and no function in `hal` that can start the recording converters.
+Three rules keep the microphone off:
+
+1. `bluetooth` has no hands-free profile.
+2. All register writes go through one function of `board`, which forces the microphone's bits off and never touches the recorder.
+3. The emulator checks every write against its own copy of [the table](audio.md).
 
 ## Steps
 
 | # | Step | Writes the flash |
 |---|---|---|
-| 1 | Screen from RAM: done | no |
-| 2 | Buttons, temperature, battery from RAM: done. Charging and power latch: to do | no |
-| 3 | Bluetooth controller from RAM: version, features, data rate | no |
-| 4 | Sound from RAM: amplifier, converter | no |
-| 5 | Restore test with the original firmware | yes, first write |
-| 6 | Our firmware installed, buttons tested first so USB boot always works | yes |
-| 7 | Home link: screen, on and off, then audio | |
-| 8 | A2DP with SBC, then AAC, aptX, LDAC if it fits | |
-| 9 | Sendspin through the Pi | |
+| 1 | Screen, buttons, temperature, battery from RAM: done | no |
+| 2 | Radio, sound, phones, standby from RAM: written, passes in the emulator, **next on the box** | no |
+| 3 | Restore test with the original firmware | yes, first write |
+| 4 | Our firmware beside the original one, chosen by a button at power-on, so that USB boot and the way back always work | yes |
+| 5 | Home: on, off, screen, then its own audio | |
+| 6 | Sendspin through the Pi | |
 
-Steps 2 to 4 decide what is promised after them.
+Standby starts light: screen, amplifier and converter off, processor asleep, radio powered. What more can be switched off depends on step 2, which measures whether the radio survives without main power (GPIO 41).
 
 Sources: [sendspin crate](https://docs.rs/crate/sendspin/0.2.0/source/src/protocol/messages.rs), [sendspin-cpp](https://components.espressif.com/components/sendspin/sendspin-cpp/versions/0.9.3/readme), [RTL8761ATV](https://www.everythingrf.com/products/wireless-soc-s/realtek/787-969-rtl8761atv), [TechWalls review](https://www.techwalls.com/divoom-aurabox-bluetooth-speaker-with-pixel-art-display-review/).

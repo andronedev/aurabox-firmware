@@ -1,4 +1,4 @@
-# Bluetooth protocol
+# Protocol of the original application
 
 Measured on 2026-12-24 on the real device, from the Mac through Chrome's Web Serial (Bluetooth Classic, SPP, service UUID 0x1101, name `AuraBox-audio`).
 An acknowledgement proves the device accepted a command, not what the screen showed.
@@ -44,12 +44,17 @@ Pixels: two per byte, low half first, row by row. 0 black, 1 red, 2 green, 3 yel
 - `/dev/cu.AuraBox-audio` opened and accepted writes, but no reply ever came back; Chrome's Web Serial works.
 - Unknown commands are not probed blindly: one could start a firmware update.
 
+## With our firmware
+
+The same serial port and commands are kept, so the original application should still work: checked by a test that sends its frames, not yet with the application itself. See [speaker](speaker.md).
+
 ## Microphone rule
 
 The microphone must never be active (user's rule, 2026-12-24).
 
-- The home opens only the serial control channel (SPP). It must not connect HFP or HSP, the hands-free profiles that carry the microphone.
-- Audio (A2DP) stays off as well unless speaker use is decided later.
-- A Mac that connects takes the box as default microphone by itself: seen on 2026-12-24.
-- Check after each connection: no hands-free profile connected.
-- Hardware option: remove the microphone from the main board.
+| Firmware | How |
+|---|---|
+| Original | connect the serial channel only, never the hands-free profiles (HFP, HSP). A Mac takes the box as microphone by itself: check after each connection |
+| Ours | nothing to do: the box does not offer those profiles |
+
+Hardware option: remove the microphone from the main board.
