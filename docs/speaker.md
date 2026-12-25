@@ -9,6 +9,7 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 | 2026-12-25, first | screen, buttons, battery, temperature, converter opened and closed, radio reset and its version (RTL8761A, Bluetooth 4.0), end | patch of the radio not read: [first flash command lost](usb-boot.md); converter [twice as fast](audio.md) as thought. Both fixed since |
 | 2026-12-25, third | phone paired without a code, AAC at 44.1 kHz, 95 s of music without a lost packet, buttons, standby, the phone back in 0.6 s and the box woken by the music. Clear sound, the voices well heard | flat, hollow, little bass: no equaliser yet. Processor busy 90 to 97 % of the time, 27 then 44 blocks missing (10 and 16 ms): it was left at [60 MHz](hardware.md). Three sounds and 120 MHz since |
 | 2026-12-25, fourth | the known phone back 0.3 s after the radio is ready, 3 min 50 s of AAC without a lost packet or a missing block, processor 54 % busy, the three sounds changed live, clock given back to USB boot | sound 3 liked best, but the box does not fill the room yet: see the sounds refused below. The first flash command after a cold start has still not been met again (`FlashTries` 1) |
+| 2026-12-25, last | about 10 min of loud music without the cable, on the battery, in another room (told by the listener) | the log is lost once the cable is pulled |
 
 ## What it does
 
@@ -40,30 +41,33 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 
 In standby any button wakes the box, and so do the home and music that starts.
 
-## Three sounds
+## Normal and bass boost
 
-Compared live, from what the listener said the time before (`player::shaper`). dB added at 50 of 127, high-pass included:
+Light and plus together switch the bass boost (`player::shaper`). It starts without. dB added at 50 of 127, high-pass included:
 
 | Hz | 40 | 50 | 60 | 80 | 100 | 150 | 200 | 370 | 1500 | 10000 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 3, liked | -2.5 | 1.0 | 3.5 | 6.3 | 7.3 | 6.2 | 2.9 | -3.0 | 0.3 | 2.2 |
-| 6, deeper | 6.3 | 8.8 | 9.9 | 10.0 | 9.4 | 6.8 | 3.2 | -3.0 | 0.3 | 2.2 |
-| 7, deeper and stronger | 9.4 | 13.5 | 15.6 | 15.3 | 13.9 | 9.3 | 4.6 | -2.6 | 0.3 | 2.2 |
+| Normal | -2.5 | 1.0 | 3.5 | 6.3 | 7.3 | 6.2 | 2.9 | -3.0 | 0.3 | 2.2 |
+| Bass boost, **not yet heard** | 3.5 | 7.9 | 11.0 | 13.1 | 12.1 | 8.2 | 4.0 | -2.7 | 0.3 | 2.2 |
 
-- **Depth follows the volume**: the high-pass is at 50 Hz up to step 8 of 16, 65 Hz up to step 12, then 80 Hz. At a usual volume the driver has a lot left to give; at the top nothing, and all three sound the same.
-- **Safety**: under 170 Hz a deep sound never asks for more than half of the full scale, close to what the original gave at 60 to 70 Hz at its loudest. When the sum asks for too much, only what was added gives way, in less than 1 ms, and comes back in half a second.
+- **Depth follows the volume**: the high-pass of the boost is at 65 Hz up to step 12 of 16, then 80 Hz. At the top the driver has nothing left to give, and both sound the same.
+- **Notes under 50 Hz stay low** on purpose: they made the box blow, for bass that is hardly heard.
+- **Safety**: under 170 Hz the boost never asks for more than half of the full scale, close to what the original gave at 60 to 70 Hz at its loudest. When the sum asks for too much, only what was added gives way, in less than 1 ms, and comes back in half a second.
 - The dip around 370 Hz is where a small box sounds hollow.
 - Set by ear and by the numbers of the original ([sound](audio.md)), never measured.
 
-Sound 7 can be changed while it plays, over the home's commands: four filters, the bass and the treble.
+A third sound is only reached by the home's commands, to be tuned while it plays: it starts as the normal one, with four free filters, the bass and the treble.
 
-Tried on 2026-12-25 and refused:
+Tried on 2026-12-25:
 
 | Sound | Verdict |
 |---|---|
-| 1, as recorded; 2, +6 dB of bass | flat; 3 is better |
+| 1, as recorded; 2, +6 dB of bass | flat |
+| 3, +10 dB of bass | **best for every day**, clean bass: now the normal sound |
 | 4, harmonics of the notes too low for the driver (as [these](https://acris.aalto.fi/ws/portalfiles/portal/51973173/Eloi2020_Virtual_bass_DAFx2020.pdf)) | acceptable, but less fine: it changes the music |
 | 5, the same with quiet passages brought up | cheap, "takes you out of the music" |
+| 6, high-pass down to 50 Hz (+9.9 dB at 60 Hz) | acceptable, not for every day |
+| 7, the same with +5 dB at 62 Hz (+15.6 dB at 60 Hz) | far too much, the box blows. A bass boost between 6 and 7 was asked for |
 
 ## Red digits
 
@@ -99,8 +103,8 @@ The home, over its own channel (L2CAP `0x1001`, encrypted, no framing) or the se
 | `E1` state | | format 1, on, volume (0 to 127), playing, view, battery level, plugged in, degrees, links, pairing |
 | `E2` pairing | 0, 1 | |
 | `E3` play or pause, `E4` next, `E5` previous | | |
-| `E6` sound | 0, 1, 2 for sounds 3, 6, 7 | |
-| `E7` tune sound 7 | place, then five 32-bit numbers, low byte first. Places 0 to 3: b0, b1, b2, a1, a2 of a filter, out of 2^29. Place 4: bass, then treble, out of 1024 | |
+| `E6` sound | 0 normal, 1 bass boost, 2 the one to tune | |
+| `E7` tune the third sound | place, then five 32-bit numbers, low byte first. Places 0 to 3: b0, b1, b2, a1, a2 of a filter, out of 2^29. Place 4: bass, then treble, out of 1024 | |
 
 ## Memory
 

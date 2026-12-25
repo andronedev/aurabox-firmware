@@ -72,8 +72,8 @@ Three rules keep the microphone off:
 | # | Step | Writes the flash |
 |---|---|---|
 | 1 | Screen, buttons, temperature, battery from RAM: done | no |
-| 2 | Radio, sound, phones, standby from RAM: written, passes in the emulator, **next on the box** | no |
-| 3 | Restore test with the original firmware | yes, first write |
+| 2 | Radio, sound, phones, standby from RAM: done on the box, but for the start of the flash after a real power-off | no |
+| 3 | Restore test with the original firmware: **next**, with the owner present | yes, first write |
 | 4 | Our firmware beside the original one, chosen by a button at power-on, so that USB boot and the way back always work | yes |
 | 5 | Home: on, off, screen, then its own audio | |
 | 6 | Sendspin through the Pi | |

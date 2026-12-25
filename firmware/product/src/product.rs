@@ -99,7 +99,7 @@ pub struct Product {
     power: Power,
     now: u32,
     volume: u8,
-    /// Which of the three sounds.
+    /// 0 is the normal sound, 1 the bass boost, 2 the one that the home tunes.
     sound: u8,
     is_changing_sound: bool,
     view: View,
@@ -139,7 +139,7 @@ impl Product {
             power: Power::On,
             now: 0,
             volume: 48,
-            sound: 1,
+            sound: 0,
             is_changing_sound: false,
             view: View::Clock,
             pictures: Pictures::new(),
@@ -265,7 +265,7 @@ impl Product {
         let held = self.debounce.held();
         let was_changing = core::mem::replace(&mut self.is_changing_sound, held == SOUND_BUTTONS);
         if self.is_changing_sound && !was_changing {
-            self.sound = (self.sound + 1) % 3;
+            self.sound = u8::from(self.sound == 0);
             self.show(Overlay::Sound);
         }
         let Some((i, press)) = self.presses.update(held, self.now) else { return };

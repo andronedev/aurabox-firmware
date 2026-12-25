@@ -195,11 +195,10 @@ pub fn volume(volume: u8) -> Canvas {
     })
 }
 
-/// The number of the sound: 3, then 6 and 7. The others were tried and are gone.
+/// The bass on the left, the treble on the right.
 pub fn sound(sound: u8) -> Canvas {
-    let mut canvas = Canvas::from_fn(|_, _| Color::Black);
-    canvas.draw_digit(3, 2, [3, 6, 7][usize::from(sound.min(2))], Color::Magenta);
-    canvas
+    let heights = if sound == 1 { [10, 9, 5, 3, 3] } else { [4, 4, 3, 3, 3] };
+    Canvas::from_fn(|x, y| if y >= SIZE - heights[x / 2] { Color::Magenta } else { Color::Black })
 }
 
 /// `level` goes from 0 to 6.

@@ -145,7 +145,7 @@ impl Player {
         self.shaper.tune(place, values);
     }
 
-    /// From 0 to 2, with more and more deep notes.
+    /// 0 is the normal sound, 1 the bass boost, 2 the one that can be tuned.
     pub fn set_sound(&mut self, sound: u8) {
         self.shaper.set_sound(sound);
     }

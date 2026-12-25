@@ -184,14 +184,14 @@ fn buttons_drive_the_phone() {
 }
 
 #[test]
-fn plus_and_light_together_change_the_sound_and_nothing_else() {
+fn plus_and_light_together_switch_the_bass_boost_and_nothing_else() {
     const LIGHT: u8 = 1 << 4;
     let mut this = Box::new();
-    let (first, volume) = (this.product.sound(), this.product.volume());
-    for i in 1..=3 {
+    let volume = this.product.volume();
+    for sound in [1, 0, 1] {
         this.hold(PLUS | LIGHT, 300);
         this.wait(200);
-        assert_eq!(this.product.sound(), (first + i) % 3);
+        assert_eq!(this.product.sound(), sound);
     }
     assert_eq!(this.product.volume(), volume);
 }

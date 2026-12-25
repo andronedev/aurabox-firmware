@@ -20,8 +20,8 @@ const OPEN: Filter = [1 << 29, 0, 0, 0, 0];
 
 /// What depends on the rate.
 struct Rate {
-    /// High-passes at 80, 65 and 50 Hz: the quieter the music, the deeper it may go.
-    cuts: [Filter; 3],
+    /// High-passes at 80 and 65 Hz.
+    cuts: [Filter; 2],
     /// 170 Hz, second order, out of 2^20.
     bass: i32,
     /// 3 kHz, first order, out of 2^16.
@@ -32,7 +32,6 @@ static CD: Rate = Rate {
     cuts: [
         [532_563_022, -1_065_126_044, 532_563_022, -1_065_091_476, 528_289_699],
         [533_771_176, -1_067_542_351, 533_771_176, -1_067_519_480, 530_694_311],
-        [534_748_614, -1_069_497_227, 534_748_614, -1_069_483_669, 532_639_873],
     ],
     bass: 25_387,
     treble: 22_787,
@@ -41,7 +40,6 @@ static VIDEO: Rate = Rate {
     cuts: [
         [532_916_482, -1_065_832_963, 532_916_482, -1_065_803_836, 528_991_179],
         [534_025_960, -1_068_051_919, 534_025_960, -1_068_032_651, 531_200_276],
-        [534_923_270, -1_069_846_540, 534_923_270, -1_069_835_119, 532_987_049],
     ],
     bass: 23_296,
     treble: 21_256,
@@ -60,21 +58,12 @@ struct Sound {
     filters: [Filter; FILTERS],
 }
 
-static LIKED: Sound = Sound { bass: 2_200, treble: 390, is_deep: false, used: 0, filters: [OPEN; FILTERS] };
-static DEEP: Sound = Sound { bass: 2_200, treble: 390, is_deep: true, used: 0, filters: [OPEN; FILTERS] };
-/// The one that can be changed while it plays. At first: +5 dB at 62 Hz, +2 dB at 110 Hz.
-const TUNED: Sound = Sound {
-    bass: 2_200,
-    treble: 390,
-    is_deep: true,
-    used: 2,
-    filters: [
-        [538_249_689, -1_070_156_962, 531_948_994, -1_070_156_962, 533_327_771],
-        [537_834_599, -1_066_167_232, 528_463_479, -1_066_167_232, 529_427_166],
-        OPEN,
-        OPEN,
-    ],
-};
+static NORMAL: Sound = PLAIN;
+/// As much as the driver gives without blowing: +4.5 dB at 72 Hz, and nothing for the
+/// notes under 50 Hz, which move a lot of air and are hardly heard.
+static BASS_BOOST: Sound =
+    Sound { is_deep: true, used: 1, filters: [[538_466_164, -1_068_985_435, 530_575_474, -1_068_985_435, 532_170_727], OPEN, OPEN, OPEN], ..PLAIN };
+const PLAIN: Sound = Sound { bass: 2_200, treble: 390, is_deep: false, used: 0, filters: [OPEN; FILTERS] };
 
 /// Steps of the gain, from silence to its value: 512 samples, 12 ms.
 const FADE: i32 = 512;
@@ -112,7 +101,7 @@ impl Shaper {
             dull: 0,
             boost: 0,
             share: 0,
-            tuned: TUNED,
+            tuned: PLAIN,
             sound: 0,
             gain: 0,
             wanted: 0,
@@ -163,17 +152,14 @@ impl Shaper {
 
     pub fn run(&mut self, samples: &mut [i16]) {
         let rate = self.rate;
-        let sound = [&LIKED, &DEEP, &self.tuned][usize::from(self.sound.min(2))];
+        let sound = [&NORMAL, &BASS_BOOST, &self.tuned][usize::from(self.sound.min(2))];
         let volume = self.gain >> 16;
         // Never more than the converter can give: the louder, the less is added.
         let room = (1 << 20) / (volume + 1) - 1_024;
         let (most, treble) = (sound.bass.min(room) << 6, sound.treble.min(room));
         let most_share = room.min(1_024) << 6;
-        let cut = match volume {
-            ..=260 if sound.is_deep => 2,
-            ..=400 if sound.is_deep => 1,
-            _ => 0,
-        };
+        // Up to step 12 of 16 the driver has some depth left to give.
+        let cut = usize::from(sound.is_deep && volume <= 400);
         let deepest = if sound.is_deep { DEEPEST } else { i32::MAX };
 
         for samples in samples.chunks_mut(PIECE) {
@@ -305,15 +291,13 @@ mod tests {
     }
 
     #[test]
-    fn the_deep_sounds_go_deeper_when_there_is_room() {
-        let more = |sound, volume, hertz| added(sound, volume, hertz, 3_000.0) - added(0, volume, hertz, 3_000.0);
-        assert!((5.0..7.5).contains(&more(1, 50, 60.0)), "{} dB", more(1, 50, 60.0));
-        assert!((10.0..14.0).contains(&more(2, 50, 60.0)), "{} dB", more(2, 50, 60.0));
-        for sound in [1, 2] {
-            assert!(more(sound, 50, 1_000.0).abs() < 0.3, "{} dB", more(sound, 50, 1_000.0));
+    fn the_bass_boost_rises_the_bass_alone_when_there_is_room() {
+        let more = |volume, hertz| added(1, volume, hertz, 3_000.0) - added(0, volume, hertz, 3_000.0);
+        for (hertz, wanted) in [(60.0, 7.5), (80.0, 6.8), (100.0, 4.8), (200.0, 1.1), (1_000.0, 0.0)] {
+            assert!((more(50, hertz) - wanted).abs() < 0.5, "{} dB at {hertz} Hz", more(50, hertz));
         }
         // At the top the driver has nothing left to give.
-        assert!(more(1, 127, 60.0).abs() < 0.1, "{} dB", more(1, 127, 60.0));
+        assert!(more(127, 60.0).abs() < 0.5, "{} dB", more(127, 60.0));
     }
 
     #[test]
@@ -342,7 +326,7 @@ mod tests {
                     let cut = samples.iter().filter(|y| y.unsigned_abs() >= 32_767).count();
                     assert!(cut * 500 < samples.len(), "{cut} samples cut, sound {sound}, volume {volume}, {notes:?}");
                 }
-                if sound > 0 && volume < 100 {
+                if sound == 1 && volume < 100 {
                     let deep = size(&play(sound, volume, &[(60.0, 30_000.0)]), 60.0);
                     assert!(deep < 18_500.0, "{deep} at 60 Hz, sound {sound}, volume {volume}");
                 }
