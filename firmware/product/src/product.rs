@@ -98,7 +98,7 @@ pub struct Product {
     power: Power,
     now: u32,
     volume: u8,
-    /// How much bass is added, from 0 to 2.
+    /// Which of the three sounds.
     sound: u8,
     is_changing_sound: bool,
     view: View,

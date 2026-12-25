@@ -8,27 +8,53 @@ const CEILING: i32 = 30_400;
 /// leaves 0.7 dB of margin.
 const VOLUMES: [i32; 17] = [0, 6, 15, 34, 60, 91, 125, 170, 250, 284, 340, 390, 450, 535, 680, 825, 950];
 
-/// What depends on the rate: a Butterworth high-pass at 80 Hz, second order (b0, a1 and
-/// a2, out of 2^30), then the bass at 170 Hz (out of 2^20) and the treble at 3 kHz (2^16).
+/// What depends on the rate.
 struct Rate {
+    /// Butterworth high-pass at 80 Hz, second order: b0, a1 and a2, out of 2^30.
     high_pass: [i32; 3],
+    /// 170 and 75 Hz, for filters of the second order, out of 2^20.
     bass: i32,
+    deep: i32,
+    /// 3 kHz, 350 and 75 Hz, for filters of the first order, out of 2^16.
     treble: i32,
+    warm: i32,
+    deeper: i32,
 }
 
-static CD: Rate = Rate { high_pass: [1_065_126_044, -2_130_182_953, 1_056_579_398], bass: 25_387, treble: 22_787 };
-static VIDEO: Rate = Rate { high_pass: [1_065_817_017, -2_131_575_544, 1_057_950_700], bass: 23_296, treble: 21_256 };
+static CD: Rate = Rate {
+    high_pass: [1_065_126_044, -2_130_182_953, 1_056_579_398],
+    bass: 25_387,
+    deep: 11_200,
+    treble: 22_787,
+    warm: 3_187,
+    deeper: 696,
+};
+static VIDEO: Rate = Rate {
+    high_pass: [1_065_817_017, -2_131_575_544, 1_057_950_700],
+    bass: 23_296,
+    deep: 10_278,
+    treble: 21_256,
+    warm: 2_930,
+    deeper: 639,
+};
 
-/// Out of 1024: how much bass and treble is added to the music, at most.
+/// What is added to the music at most, out of 1024.
 struct Sound {
+    /// Late by half a turn above 170 Hz, it also takes 2 to 3 dB away around 370 Hz, where
+    /// a small box sounds hollow.
     bass: i32,
     treble: i32,
+    /// Harmonics of the notes too low for the driver: the ear puts the note back.
+    ghost: i32,
+    /// Makes quiet music louder, and loud music less so.
+    density: i32,
 }
 
-/// As recorded, then +6 dB, then +10 dB. The bass is added late by half a turn above
-/// 170 Hz: it also takes 2 to 3 dB away around 370 Hz, where a small box sounds hollow.
-const SOUNDS: [Sound; 3] =
-    [Sound { bass: 0, treble: 0 }, Sound { bass: 1_000, treble: 260 }, Sound { bass: 2_200, treble: 390 }];
+const SOUNDS: [Sound; 3] = [
+    Sound { bass: 2_200, treble: 390, ghost: 0, density: 0 },
+    Sound { bass: 2_200, treble: 390, ghost: 1_800, density: 0 },
+    Sound { bass: 2_600, treble: 390, ghost: 2_300, density: 1_024 },
+];
 
 /// Steps of the gain, from silence to its value: 512 samples, 12 ms.
 const FADE: i32 = 512;
@@ -44,8 +70,16 @@ pub struct Shaper {
     bass: i32,
     slope: i32,
     dull: i32,
-    /// The bass added, out of 65536: less for a while when there is no room for it.
+    /// The deepest notes, how loud they are, and their harmonics.
+    deep: [i32; 3],
+    depth: i32,
+    ghost: i32,
+    /// The bass and the density added, out of 65536: less for a while when there is no
+    /// room for them.
     boost: i32,
+    density: i32,
+    /// How loud the music is.
+    level: i32,
     sound: u8,
     gain: i32,
     wanted: i32,
@@ -62,7 +96,12 @@ impl Shaper {
             bass: 0,
             slope: 0,
             dull: 0,
+            deep: [0; 3],
+            depth: 0,
+            ghost: 0,
             boost: 0,
+            density: 0,
+            level: 0,
             sound: 0,
             gain: 0,
             wanted: 0,
@@ -98,37 +137,50 @@ impl Shaper {
     }
 
     pub fn run(&mut self, samples: &mut [i16]) {
+        let rate = self.rate;
+        let sound = &SOUNDS[usize::from(self.sound).min(SOUNDS.len() - 1)];
         // Never more than the converter can give: the louder, the less is added.
         let room = (1 << 20) / ((self.gain >> 16) + 1) - 1_024;
-        let sound = &SOUNDS[usize::from(self.sound).min(SOUNDS.len() - 1)];
-        let (most, treble) = (sound.bass.min(room) << 6, i64::from(sound.treble.min(room)));
-        let [b0, a1, a2] = self.rate.high_pass.map(i64::from);
-        let (low, high) = (i64::from(self.rate.bass), i64::from(self.rate.treble));
+        let quiet = (1_024 - (self.level >> EXTRA) * 3 / 32).max(0);
+        let most_density = (quiet * sound.density / 1_024).min(room) << 6;
+        let most_boost = sound.bass.min(((room + 1_024) << 10) / (1_024 + (self.density >> 6)) - 1_024).max(0) << 6;
+        let (treble, ghost) = (sound.treble.min(room), sound.ghost.min(room));
+
         for sample in samples.iter_mut() {
-            let x = i32::from(*sample) << EXTRA;
+            let music = i32::from(*sample) << EXTRA;
+            let [bass, slope, deep] = &mut self.deep;
+            follow(bass, slope, music, rate.deep);
+            *deep += part(*bass - *deep, rate.deeper, 16);
+            // Its size has the harmonics 2 and 4, its clipped shape 3 and 5.
+            let size = deep.abs();
+            self.depth = size.max(self.depth - (self.depth >> 12));
+            let shape = size + 2 * (*deep).clamp(-self.depth / 2, self.depth / 2);
+            self.ghost += part(shape - self.ghost, rate.warm, 16);
+
+            let x = music + part(self.ghost, ghost, 10);
+            let [b0, a1, a2] = rate.high_pass.map(i64::from);
             let forward = i64::from(x) - 2 * i64::from(self.input[0]) + i64::from(self.input[1]);
             let sum = b0 * forward - a1 * i64::from(self.output[0]) - a2 * i64::from(self.output[1]);
             let y = ((sum + (1 << 29)) >> 30) as i32;
             self.input = [x, self.input[0]];
             self.output = [y, self.output[0]];
 
-            self.bass += ((low * i64::from(self.slope)) >> 20) as i32;
-            // 1.41 times the slope: as flat as possible.
-            let push = y - self.bass - self.slope - (self.slope >> 2) - (self.slope >> 3) - (self.slope >> 5);
-            self.slope += ((low * i64::from(push)) >> 20) as i32;
-            self.dull += ((high * i64::from(y - self.dull)) >> 16) as i32;
-            let bright = y + ((treble * i64::from(y - self.dull)) >> 10) as i32;
-            let full = i64::from(bright) + ((i64::from(self.boost) * i64::from(self.bass)) >> 16);
+            follow(&mut self.bass, &mut self.slope, y, rate.bass);
+            self.dull += part(y - self.dull, rate.treble, 16);
+            self.level += (y.abs() - self.level) >> 12;
+            let full = y + part(y - self.dull, treble, 10) + part(self.bass, self.boost, 16);
+            let full = i64::from(full) + ((i64::from(full) * i64::from(self.density)) >> 16);
 
             // The gain follows the wish over about 6 ms: a jump would click.
             self.gain += (self.wanted - self.gain) >> 8;
             let mut out = ((full * i64::from(self.gain)) >> (26 + EXTRA)) as i32;
-            // The bass gives way in less than 1 ms and comes back in half a second.
+            // What is added gives way in less than 1 ms and comes back in half a second.
             if out.abs() > CEILING {
                 self.boost -= self.boost >> 5;
+                self.density -= self.density >> 5;
             } else {
-                let change = most - self.boost;
-                self.boost += change / (1 << 14) + change.signum();
+                approach(&mut self.boost, most_boost);
+                approach(&mut self.density, most_density);
             }
             if self.fade < FADE {
                 out = out * self.fade / FADE;
@@ -149,66 +201,111 @@ impl Shaper {
     }
 }
 
+fn part(value: i32, factor: i32, bits: u32) -> i32 {
+    ((i64::from(value) * i64::from(factor)) >> bits) as i32
+}
+
+/// A low-pass of the second order, as flat as possible: `low` follows `input`, `slope` is
+/// its speed.
+fn follow(low: &mut i32, slope: &mut i32, input: i32, factor: i32) {
+    *low += part(*slope, factor, 20);
+    // 1.41 times the slope.
+    let push = input - *low - *slope - (*slope >> 2) - (*slope >> 3) - (*slope >> 5);
+    *slope += part(push, factor, 20);
+}
+
+fn approach(value: &mut i32, wanted: i32) {
+    let change = wanted - *value;
+    *value += change / (1 << 14) + change.signum();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::f64::consts::TAU;
 
-    fn loudness(hertz: f64, volume: u8, amplitude: f64) -> f64 {
-        let mut shaper = Shaper::new();
-        shaper.set_volume(volume);
-        shaper.fade_in();
-        let mut samples: Vec<i16> =
-            (0..44_100).map(|i| ((TAU * hertz * f64::from(i) / 44_100.0).sin() * amplitude) as i16).collect();
-        shaper.run(&mut samples);
-        let heard = &samples[22_050..];
-        let power = heard.iter().map(|y| f64::from(*y).powi(2)).sum::<f64>() / heard.len() as f64;
-        20.0 * ((2.0 * power).sqrt() / amplitude).log10()
-    }
-
-    #[test]
-    fn the_bass_is_cut_and_the_rest_left_alone() {
-        let top = 20.0 * (950.0f64 / 1024.0).log10();
-        assert!((loudness(1_000.0, 127, 20_000.0) - top).abs() < 0.05);
-        assert!((loudness(80.0, 127, 20_000.0) - top + 3.0).abs() < 0.1);
-        assert!(loudness(20.0, 127, 20_000.0) < -23.0);
-    }
-
-    fn with_sound(sound: u8, hertz: f64, volume: u8, amplitude: f64) -> (f64, i32) {
+    /// Two seconds of notes, as (Hz, amplitude), in the pieces the player asks for.
+    fn play(sound: u8, volume: u8, notes: &[(f64, f64)]) -> Vec<i16> {
         let mut shaper = Shaper::new();
         shaper.set_volume(volume);
         shaper.set_sound(sound);
         shaper.fade_in();
-        let mut samples: Vec<i16> =
-            (0..88_200).map(|i| ((TAU * hertz * f64::from(i) / 44_100.0).sin() * amplitude) as i16).collect();
-        shaper.run(&mut samples);
-        let heard = &samples[66_150..];
-        let power = heard.iter().map(|y| f64::from(*y).powi(2)).sum::<f64>() / heard.len() as f64;
-        let peak = heard.iter().map(|y| i32::from(*y).abs()).max().unwrap();
-        (20.0 * ((2.0 * power).sqrt() / amplitude).log10(), peak)
+        let sample = |i| notes.iter().map(|(hertz, size)| (TAU * hertz * f64::from(i) / 44_100.0).sin() * size).sum::<f64>();
+        let mut samples: Vec<i16> = (0..88_200).map(|i| sample(i) as i16).collect();
+        samples.chunks_mut(64).for_each(|piece| shaper.run(piece));
+        samples.split_off(44_100)
+    }
+
+    /// How large one frequency is.
+    fn size(samples: &[i16], hertz: f64) -> f64 {
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, sample) in samples.iter().enumerate() {
+            let turn = TAU * hertz * i as f64 / 44_100.0;
+            re += f64::from(*sample) * turn.cos();
+            im += f64::from(*sample) * turn.sin();
+        }
+        2.0 * re.hypot(im) / samples.len() as f64
+    }
+
+    fn decibels(ratio: f64) -> f64 {
+        20.0 * ratio.log10()
+    }
+
+    /// What a sound adds to a note, the volume left out.
+    fn added(sound: u8, volume: u8, hertz: f64, amplitude: f64) -> f64 {
+        let mut shaper = Shaper::new();
+        shaper.set_volume(volume);
+        let gain = f64::from(shaper.wanted) / f64::from(1 << 26);
+        decibels(size(&play(sound, volume, &[(hertz, amplitude)]), hertz) / amplitude / gain)
     }
 
     #[test]
-    fn the_sounds_add_bass_and_take_the_hollow_away() {
-        let added = |sound, hertz| with_sound(sound, hertz, 64, 3_000.0).0 - with_sound(0, hertz, 64, 3_000.0).0;
-        for (sound, bass) in [(1, 5.0), (2, 8.5)] {
-            assert!((added(sound, 80.0) - bass).abs() < 1.0, "{} dB", added(sound, 80.0));
-            assert!((-4.0..-1.0).contains(&added(sound, 370.0)), "{} dB", added(sound, 370.0));
-            assert!(added(sound, 1_500.0).abs() < 0.8, "{} dB", added(sound, 1_500.0));
-            assert!((1.5..3.0).contains(&added(sound, 10_000.0)), "{} dB", added(sound, 10_000.0));
+    fn the_bass_rises_the_hollow_goes_and_the_deepest_is_cut() {
+        for (hertz, wanted) in [(80.0, 6.3), (100.0, 7.2), (150.0, 6.1), (370.0, -3.0), (1_500.0, 0.3), (10_000.0, 2.2)] {
+            let found = added(0, 64, hertz, 3_000.0);
+            assert!((found - wanted).abs() < 0.5, "{found} dB at {hertz} Hz");
+        }
+        assert!(added(0, 64, 20.0, 3_000.0) < -12.0);
+    }
+
+    #[test]
+    fn the_ear_finds_the_deep_notes_in_their_harmonics() {
+        let deep = 50.0;
+        let (without, with) = (play(0, 64, &[(deep, 6_000.0)]), play(1, 64, &[(deep, 6_000.0)]));
+        for (rank, least) in [(2.0, -6.0), (3.0, -12.0)] {
+            let harmonic = |samples: &[i16]| decibels(size(samples, rank * deep) / size(samples, deep));
+            assert!(harmonic(&without) < -40.0);
+            assert!(harmonic(&with) > least, "harmonic {rank}: {} dB", harmonic(&with));
+        }
+        // Voices stay as they are.
+        for hertz in [150.0, 250.0] {
+            let voice = play(1, 64, &[(hertz, 6_000.0)]);
+            let harmonic = decibels(size(&voice, 2.0 * hertz) / size(&voice, hertz));
+            assert!(harmonic < -26.0, "{harmonic} dB above {hertz} Hz");
         }
     }
 
     #[test]
-    fn the_bass_never_asks_for_more_than_there_is() {
-        for volume in [40, 64, 90, 110, 127] {
-            for hertz in [80.0, 110.0, 150.0] {
-                let (_, peak) = with_sound(2, hertz, volume, 32_000.0);
-                assert!(peak < 31_300, "{peak} at {hertz} Hz, volume {volume}");
+    fn quiet_music_comes_closer_and_loud_music_stays() {
+        let denser = |amplitude| added(2, 64, 1_000.0, amplitude) - added(1, 64, 1_000.0, amplitude);
+        assert!((4.5..6.1).contains(&denser(1_500.0)), "{} dB", denser(1_500.0));
+        assert!((2.0..4.5).contains(&denser(8_000.0)), "{} dB", denser(8_000.0));
+        assert!((-0.3..1.0).contains(&denser(22_000.0)), "{} dB", denser(22_000.0));
+    }
+
+    #[test]
+    fn nothing_asks_for_more_than_there_is() {
+        for sound in 0..3 {
+            for volume in [40, 64, 90, 110, 127] {
+                for notes in [[(50.0, 16_000.0), (900.0, 16_000.0)], [(90.0, 24_000.0), (3_000.0, 8_000.0)]] {
+                    let samples = play(sound, volume, &notes);
+                    let cut = samples.iter().filter(|y| y.unsigned_abs() >= 32_767).count();
+                    assert!(cut * 500 < samples.len(), "{cut} samples cut, sound {sound}, volume {volume}, {notes:?}");
+                }
             }
         }
         // At the top little is added, as in the original.
-        assert!(with_sound(2, 100.0, 127, 3_000.0).0 - with_sound(0, 100.0, 127, 3_000.0).0 < 1.0);
+        assert!(added(2, 127, 150.0, 3_000.0) < 1.5, "{} dB", added(2, 127, 150.0, 3_000.0));
     }
 
     #[test]

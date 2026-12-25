@@ -33,7 +33,7 @@ use output::Output;
 const BUTTON_PERIOD: u32 = 10;
 const PICTURE_PERIOD: u32 = 40;
 const MEASURE_PERIOD: u32 = 1_000;
-const COUNTERS_PERIOD: u32 = 10_000;
+const COUNTERS_PERIOD: u32 = 30_000;
 /// Minus and plus, in the order of `sensors::BUTTONS`.
 const END_BUTTONS: u8 = 0b01100;
 const END_TIME: u32 = 3_000;
@@ -126,6 +126,8 @@ static SPEAKER: Global<Speaker> = Global::new(Speaker {
     started: None,
     is_lost: false,
 });
+/// Apart: the rest of the memory is full.
+#[unsafe(link_section = ".zeroed")]
 static RADIO: Global<Radio> = Global::new(Radio::new());
 
 struct Screen {
@@ -395,9 +397,14 @@ global_asm!(
     "entry:",
     "push {{r4-r11, lr}}",
     "sub sp, sp, #4",
+    "mov r2, #0",
+    "ldr r0, =zeroed_start",
+    "ldr r1, =zeroed_end",
+    "1: cmp r0, r1",
+    "strlo r2, [r0], #4",
+    "blo 1b",
     "ldr r0, =bss_start",
     "ldr r1, =bss_end",
-    "mov r2, #0",
     "1: cmp r0, r1",
     "strlo r2, [r0], #4",
     "blo 1b",

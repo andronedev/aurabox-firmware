@@ -67,7 +67,7 @@ pub enum Note {
     Ended,
 }
 
-const MOST: usize = 440;
+const MOST: usize = 304;
 const MAGIC: u32 = u32::from_le_bytes(*b"LOG1");
 
 #[repr(C)]

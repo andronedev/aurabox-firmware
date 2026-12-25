@@ -2,7 +2,7 @@
 import re, struct
 from pathlib import Path
 
-LOG, LOG_SIZE = 0x800800, 0x0E00
+LOG, LOG_SIZE = 0x800800, 8 + 304 * 8
 SAVED, SAVED_SIZE = 0x803E00, 0xC0
 SOURCE = Path(__file__).parent.parent / "firmware/ram/src/bin/speaker/log.rs"
 FAULTS = {"RadioFault": ("silent", "no patch in the flash"), "SoundFault": (None, "opening", "changing rate"),
@@ -20,7 +20,7 @@ def read_log(data):
     """The entries as (hundredths of a second, name, value)."""
     magic, count = struct.unpack_from("<4sI", data)
     if magic != b"LOG1": raise RuntimeError("the program left no log")
-    known, kept = names(), min(count, 440)
+    known, kept = names(), min(count, (len(data) - 8) // 8)
     return [(moment >> 8, known.get(moment & 0xFF), value) for moment, value in struct.iter_unpack("<2I", data[8:8 + 8 * kept])]
 
 

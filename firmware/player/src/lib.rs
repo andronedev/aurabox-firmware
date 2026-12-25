@@ -139,7 +139,7 @@ impl Player {
         self.shaper.set_volume(volume);
     }
 
-    /// 0 as recorded, 1 and 2 with more and more bass.
+    /// From 0 to 2, with more and more done to the music.
     pub fn set_sound(&mut self, sound: u8) {
         self.shaper.set_sound(sound);
     }

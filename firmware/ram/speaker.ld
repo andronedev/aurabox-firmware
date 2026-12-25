@@ -14,6 +14,7 @@ SECTIONS {
     .stacks (NOLOAD) : { *(.stacks) } > STACKS
     .log (NOLOAD) : { KEEP(*(.log)) } > LOW
     .lines (NOLOAD) : { *(.lines) } > LOW
+    .zeroed (NOLOAD) : { zeroed_start = .; *(.zeroed) . = ALIGN(4); zeroed_end = .; } > LOW
     .saved (NOLOAD) : { KEEP(*(.saved)) } > SAVED
     .text : { code_start = .; KEEP(*(.text.entry)) *(.text .text.*) code_end = .; } > RAM
     .rodata : { *(.rodata .rodata.*) } > RAM
