@@ -5,6 +5,7 @@
     ... measure.py sound normal|boost|bare|tuned [filters.json]    what the box does to the music
     ... measure.py sweep <name> [--volume 8] [--level 0.25] [--times 2]
     ... measure.py show <name> [<name> ...]                        levels side by side
+    ... measure.py listen <filters.json>                            Enter goes from one sound to the other
     ... measure.py stop
 
 Needs numpy and sox. The recordings are deleted at once: only the answers of the box to
@@ -51,7 +52,7 @@ def state():
 
 
 def tune(filters, bass=2_200, treble=390):
-    values = [[round(v * (1 << 29)) for v in ac.peak(*f)] for f in filters]
+    values = [[round(v * (1 << 29)) for v in ac.design(**f)] for f in filters]
     for place, five in enumerate((values + [OPEN] * TONE)[:TONE]):
         send(TUNE, place, *struct.pack("<5i", *five))
     send(TUNE, TONE, *struct.pack("<5i", bass, treble, 0, 0, 0))
@@ -120,6 +121,18 @@ def show(names):
         print("after 4 turns".rjust(14), at(ac.ringing(h, FREQUENCIES)))
 
 
+def listen(filters):
+    """Compares by ear, on music played by the Mac."""
+    tune(**filters)
+    is_new = True
+    while True:
+        answer = input(f"  you hear {'the NEW sound' if is_new else 'sound 3'}. Enter: the other one. q then Enter: stop ")
+        if answer.strip() == "q":
+            return
+        is_new = not is_new
+        send(SOUND, 2 if is_new else 0)
+
+
 def start():
     if not APPLICATION.exists():
         subprocess.run([HERE / "build.sh"], check=True)
@@ -132,7 +145,7 @@ def start():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("what", choices=["start", "stop", "pair", "connect", "disconnect", "status", "state", "send", "sound", "sweep", "show"])
+    parser.add_argument("what", choices=["start", "stop", "pair", "connect", "disconnect", "status", "state", "send", "sound", "sweep", "show", "listen"])
     parser.add_argument("values", nargs="*")
     parser.add_argument("--volume", type=int, help="from 0 to 16")
     parser.add_argument("--level", type=float, default=0.25)
@@ -155,3 +168,4 @@ if __name__ == "__main__":
                 case "tuned": tune(**json.loads(pathlib.Path(given.values[1]).read_text()))
         case "sweep": sweep(given.values[0], given.level, given.times, given.output or device())
         case "show": show(given.values)
+        case "listen": listen(json.loads(pathlib.Path(given.values[0]).read_text()))

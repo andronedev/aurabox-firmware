@@ -28,6 +28,7 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 - [Pairing, codecs and home audio](docs/pairing.md)
 - [Protocol of the original application](docs/bluetooth.md)
 - [Hardware](docs/hardware.md)
+- [What the box sounds like](docs/acoustics.md), measured
 - Registers, read from the original firmware: [radio](docs/radio.md), [sound](docs/audio.md), [power](docs/power.md)
 - [Original firmware layout](docs/firmware.md)
 - [USB boot mode and flashing](docs/usb-boot.md)

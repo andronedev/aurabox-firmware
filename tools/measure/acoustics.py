@@ -78,12 +78,28 @@ def smooth(levels, frequencies, octaves):
     return weights @ levels / weights.sum(1)
 
 
-def peak(hertz, gain, q, rate=BOX_RATE):
-    """b0, b1, b2, a1, a2 of a filter that rises or cuts around `hertz`."""
+def design(kind, hertz, gain=0.0, q=0.707, rate=BOX_RATE):
+    """b0, b1, b2, a1, a2 of a filter: "peak", "high_pass", "low_shelf" or "high_shelf"."""
     a = 10 ** (gain / 40)
     w = 2 * np.pi * hertz / rate
     alpha, c = np.sin(w) / 2 / q, np.cos(w)
-    return np.array([1 + alpha * a, -2 * c, 1 - alpha * a, -2 * c, 1 - alpha / a]) / (1 + alpha / a)
+    slope = 2 * np.sqrt(a) * alpha
+    match kind:
+        case "peak":
+            b, d = [1 + alpha * a, -2 * c, 1 - alpha * a], [1 + alpha / a, -2 * c, 1 - alpha / a]
+        case "high_pass":
+            b, d = [(1 + c) / 2, -(1 + c), (1 + c) / 2], [1 + alpha, -2 * c, 1 - alpha]
+        case "low_shelf":
+            b = [a * (a + 1 - (a - 1) * c + slope), 2 * a * (a - 1 - (a + 1) * c), a * (a + 1 - (a - 1) * c - slope)]
+            d = [a + 1 + (a - 1) * c + slope, -2 * (a - 1 + (a + 1) * c), a + 1 + (a - 1) * c - slope]
+        case "high_shelf":
+            b = [a * (a + 1 + (a - 1) * c + slope), -2 * a * (a - 1 + (a + 1) * c), a * (a + 1 + (a - 1) * c - slope)]
+            d = [a + 1 - (a - 1) * c + slope, 2 * (a - 1 - (a + 1) * c), a + 1 - (a - 1) * c - slope]
+    return np.array([*b, *d[1:]]) / d[0]
+
+
+def peak(hertz, gain, q, rate=BOX_RATE):
+    return design("peak", hertz, gain, q, rate)
 
 
 def gain(values, frequencies, rate=BOX_RATE):
