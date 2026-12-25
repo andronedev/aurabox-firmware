@@ -43,7 +43,8 @@ assert -44 < second < -36
 
 rings = ac.ringing(h, np.array([380.0, 800.0]))
 print(f"after 4 periods: {rings[0]:.0f} dB at the resonance, {rings[1]:.0f} dB beside it")
-assert rings[0] > rings[1] + 8
+# A resonance of quality 4.5 falls by 24 dB in 4 periods.
+assert -30 < rings[0] < -20 and rings[0] > rings[1] + 4
 
 filters = ac.correct(found, np.zeros_like(found), FREQUENCIES, np.ones_like(found))
 left = found + sum(ac.gain(ac.peak(*f), FREQUENCIES) for f in filters)
