@@ -8,7 +8,7 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 |---|---|---|
 | 2026-12-25, first | screen, buttons, battery, temperature, converter opened and closed, radio reset and its version (RTL8761A, Bluetooth 4.0), end | patch of the radio not read: [first flash command lost](usb-boot.md); converter [twice as fast](audio.md) as thought. Both fixed since |
 | 2026-12-25, third | phone paired without a code, AAC at 44.1 kHz, 95 s of music without a lost packet, buttons, standby, the phone back in 0.6 s and the box woken by the music. Clear sound, the voices well heard | flat, hollow, little bass: no equaliser yet. Processor busy 90 to 97 % of the time, 27 then 44 blocks missing (10 and 16 ms): it was left at [60 MHz](hardware.md). Three sounds and 120 MHz since |
-| 2026-12-25, fourth | the known phone back 0.3 s after the radio is ready, 3 min 50 s of AAC without a lost packet or a missing block, processor 54 % busy, the three sounds changed live, clock given back to USB boot | the three sounds are not judged yet; the first flash command after a cold start has still not been met again (`FlashTries` 1) |
+| 2026-12-25, fourth | the known phone back 0.3 s after the radio is ready, 3 min 50 s of AAC without a lost packet or a missing block, processor 54 % busy, the three sounds changed live, clock given back to USB boot | sound 3 liked best, but the box does not fill the room yet: ghost bass and density since, **not yet tried**. The first flash command after a cold start has still not been met again (`FlashTries` 1) |
 
 ## What it does
 
@@ -42,17 +42,22 @@ In standby any button wakes the box, and so do the home and music that starts.
 
 ## Three sounds
 
-What is added to the music, in dB, at half volume (`player::shaper`):
+Compared live, from what the first listener heard (`player::shaper`). Sounds 1 (as recorded) and 2 (+6 dB) lost to 3 on 2026-12-25 and are gone.
 
-| Hz | 60 | 80 | 100 | 150 | 200 | 370 | 1000 | 3000 | 10000 |
-|---|---|---|---|---|---|---|---|---|---|
-| 1, as recorded | | | | | | | | | |
-| 2, more bass | 5.6 | 5.3 | 4.8 | 2.7 | 0.3 | -1.4 | -0.1 | 0.9 | 1.5 |
-| 3, the most bass | 9.7 | 9.3 | 8.8 | 6.5 | 3.1 | -3.0 | -0.2 | 1.3 | 2.2 |
+| Sound | Bass and treble | Ghost bass | Density |
+|---|---|---|---|
+| 3 | as below | | |
+| 4 | as below | yes | |
+| 5 | 1 dB more bass | more | up to +6 dB |
 
-- The louder the volume, the less is added: 7 dB at step 12 of 16, less than 1 dB at the top. The driver never gets more than the original gave it at its loudest.
-- When a note still asks for too much, only the bass gives way, in less than 1 ms, and comes back in half a second.
-- The dip around 370 Hz is where a small box sounds hollow.
+| Hz | 80 | 100 | 150 | 370 | 1500 | 10000 |
+|---|---|---|---|---|---|---|
+| dB added at half volume, high-pass included | 6.3 | 7.2 | 6.1 | -3.0 | 0.3 | 2.2 |
+
+- **Bass**: the louder the volume, the less is added: 7 dB at step 12 of 16, less than 1 dB at the top. The dip around 370 Hz is where a small box sounds hollow.
+- **Ghost bass**: the driver cannot play a 50 Hz note, but the ear finds it again in its harmonics at 100, 150 and 200 Hz. They are made mostly from what is under 75 Hz, so that voices stay clean. About three harmonics are enough ([thesis](https://core.ac.uk/works/108090091)); better methods separate drums from notes first ([DAFx 2020](https://acris.aalto.fi/ws/portalfiles/portal/51973173/Eloi2020_Virtual_bass_DAFx2020.pdf)), out of reach here.
+- **Density**: quiet passages come up by 5 to 6 dB, usual music by 2 to 4 dB, loud passages by less than 1 dB. Fuller at the same volume.
+- **Safety**: when the sum asks for more than the converter has, only what was added gives way, in less than 1 ms, and comes back in half a second.
 - Set by ear and by the numbers of the original ([sound](audio.md)), never measured.
 
 ## Red digits
@@ -97,7 +102,7 @@ The home, over its own channel (L2CAP `0x1001`, encrypted, no framing) or the se
 | `0x800018` | 8 | interrupt vectors, called by the boot ROM |
 | `0x800020` | 960 | interrupt stacks |
 | `0x800400` | 1 KB | table of pages, for the caches |
-| `0x800800` | 13.5 KB | log, lines from and to the radio |
+| `0x800800` | 13.5 KB | log (304 notes), lines from and to the radio, state of the radio |
 | `0x803E00` | 192 | known phones |
 | `0x804040` | 134 KB | program and data |
 | `0x825800` | about 5 KB | stack, on the boot ROM's |
@@ -109,10 +114,10 @@ It is nearly full: `build.sh` prints the sizes, and the log ends with the bytes 
 
 | | |
 |---|---|
-| Processor, music | 63 to 71 %, at 120 MHz and two cycles per instruction. The box takes 54 % in AAC at 44.1 kHz |
+| Processor, music | 74 to 83 %, at 120 MHz and two cycles per instruction. The box needs less: 54 % where the emulator said 63 |
 | Processor, standby | 0.5 % |
 | Pure 1 kHz note | everything else 58 to 61 dB below, at half volume |
-| Stack never used | 1.2 KB in AAC, 2.4 KB in SBC |
+| Stack never used | 1.5 KB in AAC, 2.7 KB in SBC |
 
 The emulator follows what these pages say of the chip. It proves the program, not the pages.
 

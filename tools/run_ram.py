@@ -72,12 +72,12 @@ def keep(path, data):
 
 TO_TRY = """The speaker runs. Take your time, nothing stops it.
 
-  1. phone: it comes back by itself, or pick AuraBox. Play music you know well.
+  1. phone: it comes back by itself. Play music with deep bass, that you know well.
   2. hold light and plus together: the sound changes, with its number on the screen
-       1 as recorded (what you heard before)   2 more bass   3 the most bass
-     Compare them on the same song, quiet, then loud. It starts on 3.
-  3. listen for cuts or crackles, and try a video too
-  4. hold power 1 s for standby, then play again from the phone: it wakes by itself
+       3 the one you liked   4 ghost bass   5 ghost bass, denser and fuller
+     Compare them on the same song, quiet, then loud. It starts on 5.
+  3. listen to voices too: do they stay natural? any crackle or buzz?
+  4. with the sound you like best, move the box close to a wall, then into a corner
 
 To end: hold minus and plus together until the screen goes dark (3 s).
 A red digit: note it. After a red 5 it has stopped by itself.
