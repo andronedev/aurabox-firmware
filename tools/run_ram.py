@@ -72,14 +72,13 @@ def keep(path, data):
     give_to_user(path)
 
 
-TO_TRY = """The speaker runs. Take your time, nothing stops it.
+TO_TRY = """The speaker runs, nothing stops it. The Mac measures the box:
 
-  1. phone: it comes back by itself. Play music that you know well.
-  2. hold light and plus together: bass boost, on or off. The screen shows bars, tall on
-     the left with the boost. It starts without.
-  3. with the boost, at your usual volume, then louder: does it blow or buzz?
+  1. phone: Bluetooth off, so that it leaves the box alone
+  2. box beside the Mac, on the left, about 10 cm away, screen towards the Mac, lid open
+  3. hold PLAY (second button from the left) for 1 s: the box opens its door to the Mac
+  4. tell Claude, then touch nothing and stay quiet: sounds that rise, for some minutes
 
-It also runs without the cable, on its battery, but its log is then lost.
 To end: hold minus and plus together until the screen goes dark (3 s).
 A red digit: note it. After a red 5 it has stopped by itself.
 """
