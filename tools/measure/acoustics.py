@@ -109,39 +109,61 @@ def gain(values, frequencies, rate=BOX_RATE):
     return 20 * np.log10(np.abs((b0 + b1 * z + b2 * z * z) / (1 + a1 * z + a2 * z * z)))
 
 
-def correct(levels, wanted, frequencies, weights, count=4, most=3.0, least=-9.0, sharpest=5.0):
-    """The `count` filters, as (hertz, dB, q), that bring `levels` closest to `wanted`.
+def goal(frequencies):
+    """Where the levels should be, in dB against the mean from 300 to 1000 Hz: flat, a little
+    more bass, highs that go down gently. The bass stops at what the driver plays cleanly."""
+    return np.interp(np.log(frequencies), np.log([100, 130, 400, 2_000, 10_000]), [0, 2, 0, 0, -3])
 
-    Cuts more willingly than it rises: a hole is often a reflection, that no filter fills."""
-    limits = np.array([[np.log2(frequencies[0]), np.log2(frequencies[-1])], [least, most], [np.log2(0.5), np.log2(sharpest)]])
-    error = levels - wanted
 
-    def total(places):
-        return sum((gain(peak(2 ** f, g, 2 ** q), frequencies) for f, g, q in places), np.zeros(len(frequencies)))
+def level_out(levels, frequencies):
+    """The levels against their middle."""
+    return levels - levels[(frequencies > 300) & (frequencies < 1_000)].mean()
 
-    def cost(places):
-        rest = error + total(places)
-        return np.sum(weights * np.where(rest > 0, 1.0, 0.6) * rest**2) + 0.02 * sum(g * g for _, g, _ in places)
 
-    places = []
-    for _ in range(count):
-        rest = smooth(error + total(places), frequencies, 0.3) * np.sqrt(weights)
-        worst = int(np.argmax(np.abs(rest)))
-        places.append(np.array([np.log2(frequencies[worst]), np.clip(-rest[worst], least, most), 1.0]))
-        steps = np.array([0.3, 2.0, 0.7])
-        best = cost(places)
-        while steps[1] > 0.05:
+#: The four filters of the box, and between which hertz, dB and q each may go. The first
+#: spares the driver what it cannot play; the bass rises no more than it bears.
+SHAPES = [
+    ("high_pass", (72, 85), (0, 0), (0.7, 1.1)),
+    ("peak", (95, 170), (0, 8), (0.4, 1.2)),
+    ("peak", (700, 5_000), (-6, 3), (0.5, 3.0)),
+    ("high_shelf", (4_500, 9_000), (0, 9), (0.5, 1.2)),
+]
+
+
+def total(filters, frequencies):
+    return sum((gain(design(**f), frequencies) for f in filters), np.zeros(len(frequencies)))
+
+
+def tailor(bare, frequencies, starts=5):
+    """The filters that bring a speaker, measured without any, closest to the goal."""
+    limits = np.array([pair for _, *pairs in SHAPES for pair in pairs])
+    span = limits[:, 1] - limits[:, 0]
+    heard = (frequencies > 100) & (frequencies < 9_000)
+    wanted = goal(frequencies)
+
+    def filters(place):
+        return [dict(kind=kind, hertz=h, gain=g, q=q) for (kind, *_), (h, g, q) in zip(SHAPES, place.reshape(-1, 3))]
+
+    def cost(place):
+        change = total(filters(place), frequencies)
+        too_deep = np.maximum(0, change[frequencies < 63] - 1)
+        return np.sum((level_out(bare + change, frequencies) - wanted)[heard] ** 2) + 3 * np.sum(too_deep**2)
+
+    random = np.random.default_rng(0)
+    best, chosen = np.inf, None
+    for _ in range(starts):
+        place = limits[:, 0] + span * random.random(len(span))
+        now, step = cost(place), 0.25
+        while step > 0.002:
             better = False
-            for place in places:
-                for i in range(3):
-                    for sign in (1, -1):
-                        old = place[i]
-                        place[i] = np.clip(old + sign * steps[i], *limits[i])
-                        now = cost(places)
-                        if now < best - 1e-9:
-                            best, better = now, True
-                        else:
-                            place[i] = old
+            for i in np.flatnonzero(span):
+                for sign in (1, -1):
+                    other = place.copy()
+                    other[i] = np.clip(other[i] + sign * step * span[i], *limits[i])
+                    if (value := cost(other)) < now - 1e-9:
+                        place, now, better = other, value, True
             if not better:
-                steps /= 2
-    return [(2 ** f, g, 2 ** q) for f, g, q in places]
+                step /= 2
+        if now < best:
+            best, chosen = now, place
+    return [{k: v if k == "kind" else round(float(v), 3) for k, v in f.items()} for f in filters(chosen)]

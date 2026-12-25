@@ -46,7 +46,10 @@ print(f"after 4 periods: {rings[0]:.0f} dB at the resonance, {rings[1]:.0f} dB b
 # A resonance of quality 4.5 falls by 24 dB in 4 periods.
 assert -30 < rings[0] < -20 and rings[0] > rings[1] + 4
 
-filters = ac.correct(found, np.zeros_like(found), FREQUENCIES, np.ones_like(found))
-left = found + sum(ac.gain(ac.peak(*f), FREQUENCIES) for f in filters)
-print("filters:", ", ".join(f"{f:.0f} Hz {g:+.1f} dB q {q:.1f}" for f, g, q in filters), f"-> {np.abs(left).max():.1f} dB at most")
-assert np.abs(left).max() < 1.8
+# A small speaker: no deep bass, a bump, weak highs.
+small = sum(ac.gain(ac.design(*f), FREQUENCIES) for f in [("high_pass", 120, 0, 0.9), ("peak", 2_800, 5, 1.2), ("high_shelf", 7_000, -7, 0.8)])
+filters = ac.tailor(small, FREQUENCIES)
+after = ac.level_out(small + ac.total(filters, FREQUENCIES), FREQUENCIES) - ac.goal(FREQUENCIES)
+heard = (FREQUENCIES > 130) & (FREQUENCIES < 9_000)
+print("filters:", ", ".join(f"{f['kind']} {f['hertz']:.0f} Hz {f['gain']:+.1f} dB" for f in filters), f"-> {np.abs(after[heard]).max():.1f} dB at most")
+assert np.abs(after[heard]).max() < 2

@@ -1,0 +1,30 @@
+{
+ "bass": 0,
+ "treble": 0,
+ "filters": [
+  {
+   "kind": "high_pass",
+   "hertz": 77.306,
+   "gain": 0.0,
+   "q": 1.1
+  },
+  {
+   "kind": "peak",
+   "hertz": 105.83,
+   "gain": 8.0,
+   "q": 1.2
+  },
+  {
+   "kind": "peak",
+   "hertz": 3437.891,
+   "gain": -3.251,
+   "q": 1.381
+  },
+  {
+   "kind": "high_shelf",
+   "hertz": 7291.697,
+   "gain": 9.0,
+   "q": 1.2
+  }
+ ]
+}

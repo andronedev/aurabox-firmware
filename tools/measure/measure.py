@@ -5,7 +5,9 @@
     ... measure.py sound normal|boost|bare|tuned [filters.json]    what the box does to the music
     ... measure.py sweep <name> [--volume 8] [--level 0.25] [--times 2]
     ... measure.py show <name> [<name> ...]                        levels side by side
-    ... measure.py listen <filters.json>                            Enter goes from one sound to the other
+    ... measure.py approach <filters.json> [--volume 4] [--level 0.04] [--times 4]
+                                                                    measures, corrects, measures again
+    ... measure.py listen <filters.json> [...]                      compares them with sound 3, by ear
     ... measure.py stop
 
 Needs numpy and sox. The recordings are deleted at once: only the answers of the box to
@@ -121,16 +123,44 @@ def show(names):
         print("after 4 turns".rjust(14), at(ac.ringing(h, FREQUENCIES)))
 
 
-def listen(filters):
+def approach(path, level, rounds, output):
+    """Each round tells a little more of the bare speaker: the filters come from all of them."""
+    played = ac.sweep(level, seconds=4)
+    filters = json.loads(path.read_text())["filters"] if path.exists() else []
+    noise = ac.spread(ac.impulse(play_and_record(np.zeros_like(played), None), played), FREQUENCIES)
+    heard = (FREQUENCIES > 110) & (FREQUENCIES < 8_000)
+    bares, kept = [], None
+    for i in range(rounds):
+        tune(filters, 0, 0)
+        levels = ac.response(ac.impulse(play_and_record(played, output), played), FREQUENCIES)
+        off = ac.smooth(ac.level_out(levels, FREQUENCIES) - ac.goal(FREQUENCIES), FREQUENCIES, 0.33)
+        far = float(np.abs(off[heard]).mean())
+        print(f"round {i + 1}: {far:.2f} dB from the goal on average, {np.abs(off[heard]).max():.1f} at most,",
+              f"{100 * np.mean(np.abs(off[heard]) < 3):.0f} % within 3 dB, {np.min((levels - noise)[heard]):.0f} dB over the noise at least", flush=True)
+        KEPT.mkdir(parents=True, exist_ok=True)
+        np.savez(KEPT / f"round{i + 1}.npz", frequencies=FREQUENCIES, off=off, levels=levels)
+        if kept is None or far < kept[0]:
+            kept = far, filters
+        bares.append(levels - ac.total(filters, FREQUENCIES))
+        bare = np.mean([ac.level_out(b, FREQUENCIES) for b in bares], axis=0)
+        filters = ac.tailor(ac.smooth(bare, FREQUENCIES, 0.33), FREQUENCIES)
+    path.write_text(json.dumps({"bass": 0, "treble": 0, "filters": kept[1]}, indent=1))
+    tune(kept[1], 0, 0)
+    print(f"kept: {kept[0]:.2f} dB from the goal")
+    for f in kept[1]:
+        print("  ", f)
+
+
+def listen(paths):
     """Compares by ear, on music played by the Mac."""
-    tune(**filters)
-    is_new = True
-    while True:
-        answer = input(f"  you hear {'the NEW sound' if is_new else 'sound 3'}. Enter: the other one. q then Enter: stop ")
-        if answer.strip() == "q":
-            return
-        is_new = not is_new
-        send(SOUND, 2 if is_new else 0)
+    choices = [("sound 3", None)] + [(path.stem, json.loads(path.read_text())) for path in paths]
+    print("  ", "   ".join(f"{i + 1} = {name}" for i, (name, _) in enumerate(choices)), "  q = stop   (then Enter)")
+    while (answer := input("   which one? ").strip()) != "q":
+        if not answer.isdigit() or not 1 <= int(answer) <= len(choices):
+            continue
+        name, filters = choices[int(answer) - 1]
+        tune(**filters) if filters else send(SOUND, 0)
+        print(f"   you hear {name}")
 
 
 def start():
@@ -145,7 +175,7 @@ def start():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("what", choices=["start", "stop", "pair", "connect", "disconnect", "status", "state", "send", "sound", "sweep", "show", "listen"])
+    parser.add_argument("what", choices=["start", "stop", "pair", "connect", "disconnect", "status", "state", "send", "sound", "sweep", "show", "listen", "approach"])
     parser.add_argument("values", nargs="*")
     parser.add_argument("--volume", type=int, help="from 0 to 16")
     parser.add_argument("--level", type=float, default=0.25)
@@ -168,4 +198,5 @@ if __name__ == "__main__":
                 case "tuned": tune(**json.loads(pathlib.Path(given.values[1]).read_text()))
         case "sweep": sweep(given.values[0], given.level, given.times, given.output or device())
         case "show": show(given.values)
-        case "listen": listen(json.loads(pathlib.Path(given.values[0]).read_text()))
+        case "approach": approach(pathlib.Path(given.values[0]), given.level, given.times, given.output or device())
+        case "listen": listen([pathlib.Path(path) for path in given.values])
