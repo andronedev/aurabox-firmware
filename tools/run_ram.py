@@ -74,9 +74,10 @@ TO_TRY = """The speaker runs. Take your time, nothing stops it.
 
   1. phone: it comes back by itself. Play music with deep bass, that you know well.
   2. hold light and plus together: the sound changes, with its number on the screen
-       3 the one you liked   4 ghost bass   5 ghost bass, denser and fuller
-     Compare them on the same song, quiet, then loud. It starts on 5.
-  3. listen to voices too: do they stay natural? any crackle or buzz?
+       3 the one you liked   6 the same, but it plays deeper notes   7 deeper and stronger
+     Nothing is invented any more: only the notes of the song. It starts on 6.
+     Compare them on the same song, quiet, then loud.
+  3. listen for buzz or rattle on the deepest notes, above all with 7
   4. with the sound you like best, move the box close to a wall, then into a corner
 
 To end: hold minus and plus together until the screen goes dark (3 s).

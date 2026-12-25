@@ -179,6 +179,10 @@ pub enum Command {
     PlayPause,
     Next,
     Previous,
+    /// From 0 to 2.
+    SetSound(u8),
+    /// One filter of the third sound, or its bass and treble: see `player::shaper`.
+    Tune(u8, [i32; 5]),
 }
 
 pub mod code {
@@ -200,6 +204,8 @@ pub mod code {
     pub const PLAY_PAUSE: u8 = 0xE3;
     pub const NEXT: u8 = 0xE4;
     pub const PREVIOUS: u8 = 0xE5;
+    pub const SET_SOUND: u8 = 0xE6;
+    pub const TUNE: u8 = 0xE7;
 }
 
 const DONE: u8 = 0x55;
@@ -241,6 +247,14 @@ impl Command {
             (code::PLAY_PAUSE, []) => Self::PlayPause,
             (code::NEXT, []) => Self::Next,
             (code::PREVIOUS, []) => Self::Previous,
+            (code::SET_SOUND, [sound @ 0..=2]) => Self::SetSound(*sound),
+            (code::TUNE, [place @ 0..=4, values @ ..]) if values.len() == 20 => {
+                let mut words = [0; 5];
+                for (word, bytes) in words.iter_mut().zip(values.chunks_exact(4)) {
+                    *word = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                }
+                Self::Tune(*place, words)
+            }
             _ => return None,
         })
     }

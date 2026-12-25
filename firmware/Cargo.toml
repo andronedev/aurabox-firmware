@@ -18,6 +18,7 @@ codegen-units = 1
 # Smaller still, where no time is spent.
 [profile.release.package]
 product.opt-level = "z"
+board.opt-level = "z"
 ram.opt-level = "z"
 
 # The tests play minutes of music.

@@ -29,6 +29,7 @@ pub enum Action {
     TellVolume(LinkId, u8),
     SendSerial(LinkId, Message),
     SendHome(LinkId, Message),
+    Tune(u8, [i32; 5]),
     /// The known phones changed: to be kept for the next start.
     Save,
 }
@@ -138,7 +139,7 @@ impl Product {
             power: Power::On,
             now: 0,
             volume: 48,
-            sound: 2,
+            sound: 1,
             is_changing_sound: false,
             view: View::Clock,
             pictures: Pictures::new(),
@@ -447,6 +448,11 @@ impl Product {
             Command::PlayPause => self.play_pause(),
             Command::Next => self.press(Button::Next),
             Command::Previous => self.press(Button::Previous),
+            Command::SetSound(sound) => {
+                self.sound = sound;
+                self.show(Overlay::Sound);
+            }
+            Command::Tune(place, values) => self.act(Action::Tune(place, values)),
         }
         if name >= code::SET_POWER
             && let Some(peer) = self.peers.get_mut(usize::from(link.0))

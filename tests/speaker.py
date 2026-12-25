@@ -365,8 +365,8 @@ async def test_standby_and_music_wakes_it(world):
     assert world.chip.is_lit() and world.sound(world.chip.now - 100_000), "music wakes the box"
 
 
-async def test_the_home_switches_it_off_and_on(world):
-    connection = await world.connect()
+async def home(world, connection):
+    """What the home uses: sends a command, returns the answer."""
     channel = await connection.create_l2cap_channel(l2cap.ClassicChannelSpec(psm=0x1001, mtu=1000))
     answers = asyncio.Queue()
     channel.sink = answers.put_nowait
@@ -377,16 +377,39 @@ async def test_the_home_switches_it_off_and_on(world):
             if not answers.empty(): return answers.get_nowait()
             await world.wait(10)
         raise AssertionError(f"no answer to {command}")
+    return ask
+
+
+async def test_the_home_switches_it_off_and_on(world):
+    ask = await home(world, await world.connect())
     assert await ask(0xE0, 0) == bytes([4, 0xE0, 0x55])
     await world.sees("SoundClosed", 1)
     state = await ask(0xE1)
     assert state[:5] == bytes([4, 0xE1, 0x55, 1, 0]), state
     assert not world.chip.is_lit()
     assert await ask(0xE0, 1) == bytes([4, 0xE0, 0x55])
+    # The third sound, and one of its filters.
+    assert await ask(0xE6, 2) == bytes([4, 0xE6, 0x55])
+    assert await ask(0xE7, 3, *struct.pack("<5i", 1 << 28, 0, 0, 0, 0)) == bytes([4, 0xE7, 0x55])
+    assert await ask(0xE7, 5, *bytes(20)) == bytes([4, 0xE7, 0xAA]), "there is no such place"
     await world.sees("SoundOpened", times=2)
     state = await ask(0xE1)
     assert state[4] == 1 and state[10] == 25, f"on, 25 degrees: {list(state)}"
     assert world.chip.is_lit()
+
+
+async def test_every_filter_at_48_khz(world):
+    """The most work there is."""
+    connection = await world.connect()
+    ask = await home(world, connection)
+    await ask(0xE6, 2)
+    for place in range(4): await ask(0xE7, place, *struct.pack("<5i", 1 << 29, 0, 0, 0, 0))
+    await world.play(connection, encode_aac(48000, 4, 1000), 48000)
+    await world.wait(1_500)
+    begin, idle = world.chip.now, world.chip.idle
+    await world.wait(2_000)
+    print(f"    processor {load(world, begin, idle):.0f} %")
+    assert load(world, begin, idle) < 90 and "BlocksMissing" not in await world.end()
 
 
 async def test_the_original_application(world):

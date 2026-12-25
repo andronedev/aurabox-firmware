@@ -195,10 +195,10 @@ pub fn volume(volume: u8) -> Canvas {
     })
 }
 
-/// The number of the sound. It starts at 3: the first two are gone, the third was the best.
+/// The number of the sound: 3, then 6 and 7. The others were tried and are gone.
 pub fn sound(sound: u8) -> Canvas {
     let mut canvas = Canvas::from_fn(|_, _| Color::Black);
-    canvas.draw_digit(3, 2, usize::from(sound) + 3, Color::Magenta);
+    canvas.draw_digit(3, 2, [3, 6, 7][usize::from(sound.min(2))], Color::Magenta);
     canvas
 }
 

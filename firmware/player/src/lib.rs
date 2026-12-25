@@ -15,6 +15,7 @@ use bluetooth::avdtp::{Codec, Format, Media};
 pub use analyser::Analyser;
 use packets::Packets;
 use resampler::Resampler;
+pub use shaper::Filter;
 use shaper::Shaper;
 
 /// What a phone is told of our delay, in tenths of a millisecond: the waiting line and
@@ -139,7 +140,12 @@ impl Player {
         self.shaper.set_volume(volume);
     }
 
-    /// From 0 to 2, with more and more done to the music.
+    /// Changes the third sound while it plays.
+    pub fn tune(&mut self, place: u8, values: Filter) {
+        self.shaper.tune(place, values);
+    }
+
+    /// From 0 to 2, with more and more deep notes.
     pub fn set_sound(&mut self, sound: u8) {
         self.shaper.set_sound(sound);
     }

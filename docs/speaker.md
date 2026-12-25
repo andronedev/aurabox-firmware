@@ -8,7 +8,7 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 |---|---|---|
 | 2026-12-25, first | screen, buttons, battery, temperature, converter opened and closed, radio reset and its version (RTL8761A, Bluetooth 4.0), end | patch of the radio not read: [first flash command lost](usb-boot.md); converter [twice as fast](audio.md) as thought. Both fixed since |
 | 2026-12-25, third | phone paired without a code, AAC at 44.1 kHz, 95 s of music without a lost packet, buttons, standby, the phone back in 0.6 s and the box woken by the music. Clear sound, the voices well heard | flat, hollow, little bass: no equaliser yet. Processor busy 90 to 97 % of the time, 27 then 44 blocks missing (10 and 16 ms): it was left at [60 MHz](hardware.md). Three sounds and 120 MHz since |
-| 2026-12-25, fourth | the known phone back 0.3 s after the radio is ready, 3 min 50 s of AAC without a lost packet or a missing block, processor 54 % busy, the three sounds changed live, clock given back to USB boot | sound 3 liked best, but the box does not fill the room yet: ghost bass and density since, **not yet tried**. The first flash command after a cold start has still not been met again (`FlashTries` 1) |
+| 2026-12-25, fourth | the known phone back 0.3 s after the radio is ready, 3 min 50 s of AAC without a lost packet or a missing block, processor 54 % busy, the three sounds changed live, clock given back to USB boot | sound 3 liked best, but the box does not fill the room yet: see the sounds refused below. The first flash command after a cold start has still not been met again (`FlashTries` 1) |
 
 ## What it does
 
@@ -42,23 +42,28 @@ In standby any button wakes the box, and so do the home and music that starts.
 
 ## Three sounds
 
-Compared live, from what the first listener heard (`player::shaper`). Sounds 1 (as recorded) and 2 (+6 dB) lost to 3 on 2026-12-25 and are gone.
+Compared live, from what the listener said the time before (`player::shaper`). dB added at 50 of 127, high-pass included:
 
-| Sound | Bass and treble | Ghost bass | Density |
-|---|---|---|---|
-| 3 | as below | | |
-| 4 | as below | yes | |
-| 5 | 1 dB more bass | more | up to +6 dB |
+| Hz | 40 | 50 | 60 | 80 | 100 | 150 | 200 | 370 | 1500 | 10000 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 3, liked | -2.5 | 1.0 | 3.5 | 6.3 | 7.3 | 6.2 | 2.9 | -3.0 | 0.3 | 2.2 |
+| 6, deeper | 6.3 | 8.8 | 9.9 | 10.0 | 9.4 | 6.8 | 3.2 | -3.0 | 0.3 | 2.2 |
+| 7, deeper and stronger | 9.4 | 13.5 | 15.6 | 15.3 | 13.9 | 9.3 | 4.6 | -2.6 | 0.3 | 2.2 |
 
-| Hz | 80 | 100 | 150 | 370 | 1500 | 10000 |
-|---|---|---|---|---|---|---|
-| dB added at half volume, high-pass included | 6.3 | 7.2 | 6.1 | -3.0 | 0.3 | 2.2 |
-
-- **Bass**: the louder the volume, the less is added: 7 dB at step 12 of 16, less than 1 dB at the top. The dip around 370 Hz is where a small box sounds hollow.
-- **Ghost bass**: the driver cannot play a 50 Hz note, but the ear finds it again in its harmonics at 100, 150 and 200 Hz. They are made mostly from what is under 75 Hz, so that voices stay clean. About three harmonics are enough ([thesis](https://core.ac.uk/works/108090091)); better methods separate drums from notes first ([DAFx 2020](https://acris.aalto.fi/ws/portalfiles/portal/51973173/Eloi2020_Virtual_bass_DAFx2020.pdf)), out of reach here.
-- **Density**: quiet passages come up by 5 to 6 dB, usual music by 2 to 4 dB, loud passages by less than 1 dB. Fuller at the same volume.
-- **Safety**: when the sum asks for more than the converter has, only what was added gives way, in less than 1 ms, and comes back in half a second.
+- **Depth follows the volume**: the high-pass is at 50 Hz up to step 8 of 16, 65 Hz up to step 12, then 80 Hz. At a usual volume the driver has a lot left to give; at the top nothing, and all three sound the same.
+- **Safety**: under 170 Hz a deep sound never asks for more than half of the full scale, close to what the original gave at 60 to 70 Hz at its loudest. When the sum asks for too much, only what was added gives way, in less than 1 ms, and comes back in half a second.
+- The dip around 370 Hz is where a small box sounds hollow.
 - Set by ear and by the numbers of the original ([sound](audio.md)), never measured.
+
+Sound 7 can be changed while it plays, over the home's commands: four filters, the bass and the treble.
+
+Tried on 2026-12-25 and refused:
+
+| Sound | Verdict |
+|---|---|
+| 1, as recorded; 2, +6 dB of bass | flat; 3 is better |
+| 4, harmonics of the notes too low for the driver (as [these](https://acris.aalto.fi/ws/portalfiles/portal/51973173/Eloi2020_Virtual_bass_DAFx2020.pdf)) | acceptable, but less fine: it changes the music |
+| 5, the same with quiet passages brought up | cheap, "takes you out of the music" |
 
 ## Red digits
 
@@ -94,6 +99,8 @@ The home, over its own channel (L2CAP `0x1001`, encrypted, no framing) or the se
 | `E1` state | | format 1, on, volume (0 to 127), playing, view, battery level, plugged in, degrees, links, pairing |
 | `E2` pairing | 0, 1 | |
 | `E3` play or pause, `E4` next, `E5` previous | | |
+| `E6` sound | 0, 1, 2 for sounds 3, 6, 7 | |
+| `E7` tune sound 7 | place, then five 32-bit numbers, low byte first. Places 0 to 3: b0, b1, b2, a1, a2 of a filter, out of 2^29. Place 4: bass, then treble, out of 1024 | |
 
 ## Memory
 
@@ -114,10 +121,10 @@ It is nearly full: `build.sh` prints the sizes, and the log ends with the bytes 
 
 | | |
 |---|---|
-| Processor, music | 74 to 83 %, at 120 MHz and two cycles per instruction. The box needs less: 54 % where the emulator said 63 |
+| Processor, music | 67 to 75 %, 83 % with every filter at 48 kHz, at 120 MHz and two cycles per instruction. The box needs less: 54 % where the emulator said 63 |
 | Processor, standby | 0.5 % |
 | Pure 1 kHz note | everything else 58 to 61 dB below, at half volume |
-| Stack never used | 1.5 KB in AAC, 2.7 KB in SBC |
+| Stack never used | 1.8 KB in AAC, 3 KB in SBC |
 
 The emulator follows what these pages say of the chip. It proves the program, not the pages.
 

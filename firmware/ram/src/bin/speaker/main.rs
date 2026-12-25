@@ -281,6 +281,7 @@ fn act(host: &mut Host, speaker: &mut Speaker) -> bool {
         Action::TellVolume(link, volume) => host.set_volume(link, volume),
         Action::SendSerial(link, message) => _ = host.send_serial(link, message.as_bytes()),
         Action::SendHome(link, message) => _ = host.send_home(link, message.as_bytes()),
+        Action::Tune(place, values) => speaker.player.tune(place, values),
         Action::Save => saved::store(speaker.product.phones()),
     }
     true
