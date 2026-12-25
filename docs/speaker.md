@@ -22,7 +22,7 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 | Waiting line | 150 ms; the delay is told to the phone, for videos |
 | Clocks | the box follows the phone's by resampling, at most 0.2 % |
 | Lost packets | hidden by a short fade, no click |
-| Tone | three sounds, below |
+| Tone | normal or bass boost, below |
 | Protection | 80 Hz high-pass, the original's volume table, no more bass than the converter has room for |
 | Two phones | both connected, one heard |
 | Original application | its serial port and commands still work, see below |
@@ -36,7 +36,7 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 | play | play, pause | pairing |
 | minus, plus | volume | previous, next |
 | light | next view | brightness |
-| plus and light together | next sound, its number on the screen | |
+| plus and light together | bass boost on or off, its shape on the screen | |
 | minus and plus together, 3 s | | end of the program (RAM runs only) |
 
 In standby any button wakes the box, and so do the home and music that starts.
