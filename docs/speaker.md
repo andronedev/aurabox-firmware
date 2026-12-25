@@ -7,7 +7,8 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 | Run | Works | Does not |
 |---|---|---|
 | 2026-12-25, first | screen, buttons, battery, temperature, converter opened and closed, radio reset and its version (RTL8761A, Bluetooth 4.0), end | patch of the radio not read: [first flash command lost](usb-boot.md); converter [twice as fast](audio.md) as thought. Both fixed since |
-| 2026-12-25, third | phone paired without a code, AAC at 44.1 kHz, 95 s of music without a lost packet, buttons, standby, the phone back in 0.6 s and the box woken by the music. Clear sound, the voices well heard | flat, hollow, little bass: no equaliser yet. Processor busy 90 to 97 % of the time, 27 then 44 blocks missing (10 and 16 ms): it was left at [60 MHz](hardware.md). Three sounds and 120 MHz since, **not yet tried** |
+| 2026-12-25, third | phone paired without a code, AAC at 44.1 kHz, 95 s of music without a lost packet, buttons, standby, the phone back in 0.6 s and the box woken by the music. Clear sound, the voices well heard | flat, hollow, little bass: no equaliser yet. Processor busy 90 to 97 % of the time, 27 then 44 blocks missing (10 and 16 ms): it was left at [60 MHz](hardware.md). Three sounds and 120 MHz since |
+| 2026-12-25, fourth | the known phone back 0.3 s after the radio is ready, 3 min 50 s of AAC without a lost packet or a missing block, processor 54 % busy, the three sounds changed live, clock given back to USB boot | the three sounds are not judged yet; the first flash command after a cold start has still not been met again (`FlashTries` 1) |
 
 ## What it does
 
@@ -108,7 +109,7 @@ It is nearly full: `build.sh` prints the sizes, and the log ends with the bytes 
 
 | | |
 |---|---|
-| Processor, music | 63 to 71 %, at 120 MHz and two cycles per instruction. The box needed about 1.6 |
+| Processor, music | 63 to 71 %, at 120 MHz and two cycles per instruction. The box takes 54 % in AAC at 44.1 kHz |
 | Processor, standby | 0.5 % |
 | Pure 1 kHz note | everything else 58 to 61 dB below, at half volume |
 | Stack never used | 1.2 KB in AAC, 2.4 KB in SBC |
