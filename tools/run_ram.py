@@ -70,14 +70,27 @@ def keep(path, data):
     give_to_user(path)
 
 
+TO_TRY = """The speaker runs. Take your time, nothing stops it.
+
+  1. two soft notes at the start
+  2. phone: forget the old AuraBox, then connect to the new one (no code)
+  3. play music you know well: right pitch? clean?
+  4. buttons, left to right: battery, play/pause, volume down, volume up, next view
+  5. hold power 1 s for standby, then play again from the phone: it wakes by itself
+
+To end: hold minus and plus together until the screen goes dark (3 s).
+A red digit: note it. After a red 5 it has stopped by itself.
+"""
+
+
 def run_speaker(box, program, wait=input):
     box.room = speaker_log.SAVED, SPEAKER_END
     phones = PHONES.read_bytes() if PHONES.exists() else b""
     box.load(speaker_log.SAVED, phones.ljust(speaker_log.SAVED_SIZE, b"\0"))
     prepare(box, program, SPEAKER)
     box.run(SPEAKER)
-    print("the speaker runs. To end: hold minus and plus together until the screen goes dark. A red 5: it stopped by itself.", flush=True)
-    wait("then press Enter here ")
+    print(TO_TRY, flush=True)
+    wait("When all is done, and only then, press Enter here: ")
     wait_for_answer(box)
 
 
