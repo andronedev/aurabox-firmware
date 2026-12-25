@@ -43,31 +43,31 @@ In standby any button wakes the box, and so do the home and music that starts.
 
 ## Normal and bass boost
 
-Light and plus together switch the bass boost (`player::shaper`). It starts without. dB added at 50 of 127, high-pass included:
+Light and plus together switch the bass boost (`player::shaper`). It starts without. Both come from the [measurements](acoustics.md); the filters are written into `player/src/sounds.rs` by `tools/measure/sounds.py`. dB added at step 8 of 16:
 
-| Hz | 40 | 50 | 60 | 80 | 100 | 150 | 200 | 370 | 1500 | 10000 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Normal | -2.5 | 1.0 | 3.5 | 6.3 | 7.3 | 6.2 | 2.9 | -3.0 | 0.3 | 2.2 |
-| Bass boost, **not yet heard** | 3.5 | 7.9 | 11.0 | 13.1 | 12.1 | 8.2 | 4.0 | -2.7 | 0.3 | 2.2 |
+| Hz | 40 | 80 | 100 | 125 | 160 | 350 | 1000 | 3400 | 10000 |
+|---|---|---|---|---|---|---|---|---|---|
+| Normal | -21.5 | 3.5 | 8.2 | 7.7 | 4.7 | 0.8 | -0.2 | -4.2 | 9.8 |
+| Bass boost, **not yet heard** | -20.5 | 5.5 | 10.7 | 12.2 | 9.3 | 2.2 | 0 | -4.2 | 9.8 |
 
-- **Depth follows the volume**: the high-pass of the boost is at 65 Hz up to step 12 of 16, then 80 Hz. At the top the driver has nothing left to give, and both sound the same.
-- **Notes under 50 Hz stay low** on purpose: they made the box blow, for bass that is hardly heard.
-- **Safety**: under 170 Hz the boost never asks for more than half of the full scale, close to what the original gave at 60 to 70 Hz at its loudest. When the sum asks for too much, only what was added gives way, in less than 1 ms, and comes back in half a second.
-- The dip around 370 Hz is where a small box sounds hollow.
-- Set by ear and by the numbers of the original ([sound](audio.md)), never measured.
+- **More bass when it is quiet**, normal sound only, **not yet heard**: +4 dB around 106 Hz up to step 4, +2 dB at step 6, nothing from step 8. The ear loses the bass first, and the driver has some left to give.
+- **Less of everything when it is loud**: from step 11 the highs, and from step 10 the bass, shrink to what the converter has room for. When the sum still asks for too much, the bass alone gives way, in less than 1 ms, and comes back in half a second.
+- **Two high-passes**, near 80 Hz, always there: under 90 Hz the driver invents more than it plays.
 
-A third sound is only reached by the home's commands, to be tuned while it plays: it starts as the normal one, with four free filters, the bass and the treble.
+A third sound is only reached by the home's commands, to be tuned while it plays: four free filters, the first three kinds in the order of the others.
 
 Tried on 2026-12-25:
 
 | Sound | Verdict |
 |---|---|
 | 1, as recorded; 2, +6 dB of bass | flat |
-| 3, +10 dB of bass | **best for every day**, clean bass: now the normal sound |
+| 3, +10 dB of bass | best of the first ones, clean bass |
 | 4, harmonics of the notes too low for the driver (as [these](https://acris.aalto.fi/ws/portalfiles/portal/51973173/Eloi2020_Virtual_bass_DAFx2020.pdf)) | acceptable, but less fine: it changes the music |
 | 5, the same with quiet passages brought up | cheap, "takes you out of the music" |
 | 6, high-pass down to 50 Hz (+9.9 dB at 60 Hz) | acceptable, not for every day |
 | 7, the same with +5 dB at 62 Hz (+15.6 dB at 60 Hz) | far too much, the box blows. A bass boost between 6 and 7 was asked for |
+| `soft.json`, first one made from the measurements | not chosen |
+| `goal.json`, closest to the goal | **chosen on 2026-12-26: now the normal sound** |
 
 ## Red digits
 
@@ -104,7 +104,7 @@ The home, over its own channel (L2CAP `0x1001`, encrypted, no framing) or the se
 | `E2` pairing | 0, 1 | |
 | `E3` play or pause, `E4` next, `E5` previous | | |
 | `E6` sound | 0 normal, 1 bass boost, 2 the one to tune | |
-| `E7` tune the third sound | place, then five 32-bit numbers, low byte first. Places 0 to 3: b0, b1, b2, a1, a2 of a filter, out of 2^29. Place 4: bass, then treble, out of 1024 | |
+| `E7` tune the third sound | place, 0 to 3, then five 32-bit numbers, low byte first: b0, b1, b2, a1, a2 of a filter, out of 2^29 | |
 
 ## Memory
 
@@ -125,7 +125,7 @@ It is nearly full: `build.sh` prints the sizes, and the log ends with the bytes 
 
 | | |
 |---|---|
-| Processor, music | 67 to 75 %, 83 % with every filter at 48 kHz, at 120 MHz and two cycles per instruction. The box needs less: 54 % where the emulator said 63 |
+| Processor, music | 68 to 76 %, at 120 MHz and two cycles per instruction. The box needs less: 54 % where the emulator said 63 |
 | Processor, standby | 0.5 % |
 | Pure 1 kHz note | everything else 58 to 61 dB below, at half volume |
 | Stack never used | 1.8 KB in AAC, 3 KB in SBC |

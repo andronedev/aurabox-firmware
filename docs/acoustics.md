@@ -28,15 +28,19 @@ How far to trust it: two sweeps in a row differ by 0.5 dB on average, 1.8 dB at 
 
 | Sound | What it does | From the goal, 110 Hz to 8 kHz |
 |---|---|---|
-| 3 | the normal one today | 2.7 dB on average, 7.9 at most |
+| 3 | the normal one until then | 2.7 dB on average, 7.9 at most |
 | `soft.json` | high-pass at 80 Hz on top of the usual one, +7.7 dB at 109 Hz, -2.3 dB at 2.9 kHz, +6 dB above 6.8 kHz | 1.3 dB, 3.4 at most |
 | `goal.json` | high-pass at 77 Hz on top of the usual one, +8 dB at 106 Hz, -3.3 dB at 3.4 kHz, +9 dB above 7.3 kHz | 0.7 dB, 2.9 at most |
 
 The goal (`acoustics.goal`): flat, 2 dB more at 130 Hz, 3 dB less at 10 kHz, nothing asked under 100 Hz.
 
-`goal.json` comes from a loop: measure, correct, measure again, about 25 dB quieter than the first sweeps. It got there in one correction; the three passes that followed agree within 0.25 dB on average, so more passes would teach nothing. As they are heard, the candidates are 0.6 and 1.0 dB quieter than sound 3: a fair comparison. **Not judged by ear yet.** The +9 dB of highs is the part to doubt: right for this side of the box, perhaps too much for another.
+`goal.json` comes from a loop: measure, correct, measure again, about 25 dB quieter than the first sweeps. It got there in one correction; the three passes that followed agree within 0.25 dB on average, so more passes would teach nothing. As they are heard, the candidates are 0.6 and 1.0 dB quieter than sound 3: a fair comparison. **`goal.json` was chosen by ear**, late and quiet. The +9 dB of highs is the part to doubt: right for this side of the box, perhaps too much for another.
 
 ```bash
 /opt/homebrew/bin/python3 tools/measure/measure.py approach dumps/measure/loop.json --volume 4 --level 0.04
 /opt/homebrew/bin/python3 tools/measure/measure.py listen tools/measure/soft.json tools/measure/goal.json
 ```
+
+`boost.json` is `goal.json` with +11.5 dB at 118 Hz: wider and higher than the first bass boost, where the driver still plays what it is asked. Computed, neither measured nor heard.
+
+The original firmware's own equaliser (steps 8 to 11, [decoded](audio.md)) would give, computed from the box measured without correction: 4 dB too much from 160 to 250 Hz, then -11 dB at 8 kHz and -21 dB at 10 kHz. 2.0 dB from the goal on average, 8.5 at most.

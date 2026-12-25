@@ -1,69 +1,40 @@
 //! Volume, and what protects the speaker: without a bass cut a 3 inch driver moves too
 //! far on notes it cannot play. The original firmware cuts there too.
 
+use crate::sounds;
+
 /// 0.7 dB under the most the converter can give.
 const CEILING: i32 = 30_400;
-
-/// The most the deepest notes may ask of the driver, whose cone they move the most: at its
-/// loudest the original went to 21,000 at 70 Hz and 15,000 at 60 Hz.
-const DEEPEST: i32 = 17_000;
 
 /// Volumes of the original firmware, tuned for this speaker, out of 1024. The last one
 /// leaves 0.7 dB of margin.
 const VOLUMES: [i32; 17] = [0, 6, 15, 34, 60, 91, 125, 170, 250, 284, 340, 390, 450, 535, 680, 825, 950];
 
+/// How much of the bass is added at these volumes, out of 1024. At a quiet volume the ear
+/// loses the bass first, and the driver has some left to give: 4 dB more at step 4.
+const QUIET_BASS: [i32; 17] =
+    [2_048, 2_048, 2_048, 2_048, 2_048, 1_700, 1_450, 1_240, 1_024, 1_024, 1_024, 1_024, 1_024, 1_024, 1_024, 1_024, 1_024];
+
 /// A filter of the second order: b0, b1, b2, a1 and a2, out of 2^29.
 pub type Filter = [i32; 5];
+
+/// A sound: a high-pass, the bass, then two filters for the voices and the highs.
+pub type Filters = [Filter; 4];
+const BASS: usize = 1;
 
 /// Lets everything through.
 const OPEN: Filter = [1 << 29, 0, 0, 0, 0];
 
-/// What depends on the rate.
-struct Rate {
-    /// High-passes at 80 and 65 Hz.
-    cuts: [Filter; 2],
-    /// 170 Hz, second order, out of 2^20.
-    bass: i32,
-    /// 3 kHz, first order, out of 2^16.
-    treble: i32,
-}
+/// High-pass at 80 Hz, at 44.1 and 48 kHz: whatever the sound, it spares the driver.
+static CUTS: [Filter; 2] = [
+    [532_563_022, -1_065_126_044, 532_563_022, -1_065_091_476, 528_289_699],
+    [532_916_482, -1_065_832_963, 532_916_482, -1_065_803_836, 528_991_179],
+];
 
-static CD: Rate = Rate {
-    cuts: [
-        [532_563_022, -1_065_126_044, 532_563_022, -1_065_091_476, 528_289_699],
-        [533_771_176, -1_067_542_351, 533_771_176, -1_067_519_480, 530_694_311],
-    ],
-    bass: 25_387,
-    treble: 22_787,
-};
-static VIDEO: Rate = Rate {
-    cuts: [
-        [532_916_482, -1_065_832_963, 532_916_482, -1_065_803_836, 528_991_179],
-        [534_025_960, -1_068_051_919, 534_025_960, -1_068_032_651, 531_200_276],
-    ],
-    bass: 23_296,
-    treble: 21_256,
-};
-
-pub const FILTERS: usize = 4;
-
-struct Sound {
-    /// Added to the music at most, out of 1024. The bass is late by half a turn above
-    /// 170 Hz: it also takes 2 to 3 dB away around 370 Hz, where a small box sounds hollow.
-    bass: i32,
-    treble: i32,
-    is_deep: bool,
-    /// The first ones are used, the others let everything through.
-    used: usize,
-    filters: [Filter; FILTERS],
-}
-
-static NORMAL: Sound = PLAIN;
-/// As much as the driver gives without blowing: +4.5 dB at 72 Hz, and nothing for the
-/// notes under 50 Hz, which move a lot of air and are hardly heard.
-static BASS_BOOST: Sound =
-    Sound { is_deep: true, used: 1, filters: [[538_466_164, -1_068_985_435, 530_575_474, -1_068_985_435, 532_170_727], OPEN, OPEN, OPEN], ..PLAIN };
-const PLAIN: Sound = Sound { bass: 2_200, treble: 390, is_deep: false, used: 0, filters: [OPEN; FILTERS] };
+/// What the bass of each sound adds to a note, in 1024ths of it: 8, 11.5 and at most 12 dB.
+const BASS_ADDS: [i32; 3] = [1_548, 2_825, 3_072];
+/// The same for the highs: 9 dB.
+const HIGHS_ADD: i32 = 1_862;
 
 /// Steps of the gain, from silence to its value: 512 samples, 12 ms.
 const FADE: i32 = 512;
@@ -73,17 +44,16 @@ const PIECE: usize = 32;
 const EXTRA: u32 = 12;
 
 pub struct Shaper {
-    rate: &'static Rate,
-    past: [Past; 1 + FILTERS],
-    /// The bass and its speed of change, and all but the treble.
-    bass: i32,
-    slope: i32,
-    dull: i32,
-    /// The bass added, out of 65536: less for a while when there is no room for it.
+    /// 0 at 44.1 kHz, 1 at 48 kHz.
+    rate: usize,
+    /// For the high-pass of every sound, then for the filters of this one.
+    past: [Past; 5],
+    /// The bass added, out of 1024 at a usual volume, with 6 more bits: less for a while
+    /// when there is no room for it.
     boost: i32,
-    /// How much of the filters is heard, in the same way.
-    share: i32,
-    tuned: Sound,
+    /// What the volume asks for.
+    wanted_boost: i32,
+    tuned: Filters,
     sound: u8,
     gain: i32,
     wanted: i32,
@@ -94,14 +64,11 @@ pub struct Shaper {
 impl Shaper {
     pub const fn new() -> Self {
         Self {
-            rate: &CD,
-            past: [[0; 4]; 1 + FILTERS],
-            bass: 0,
-            slope: 0,
-            dull: 0,
+            rate: 0,
+            past: [[0; 4]; 5],
             boost: 0,
-            share: 0,
-            tuned: PLAIN,
+            wanted_boost: 0,
+            tuned: [OPEN; 4],
             sound: 0,
             gain: 0,
             wanted: 0,
@@ -111,25 +78,19 @@ impl Shaper {
     }
 
     pub fn reset(&mut self) {
-        self.past = [[0; 4]; 1 + FILTERS];
-        (self.bass, self.slope, self.dull) = (0, 0, 0);
-        (self.boost, self.share) = (0, 0);
+        self.past = [[0; 4]; 5];
         (self.fade, self.last) = (0, 0);
     }
 
-    /// Changes one filter of the third sound, or its bass and treble after the last one.
+    /// Changes one filter of the third sound.
     pub fn tune(&mut self, place: u8, values: Filter) {
-        match self.tuned.filters.get_mut(usize::from(place)) {
-            Some(filter) => {
-                *filter = values;
-                self.tuned.used = self.tuned.used.max(usize::from(place) + 1);
-            }
-            None => (self.tuned.bass, self.tuned.treble) = (values[0].clamp(0, 4_096), values[1].clamp(0, 1_024)),
+        if let Some(filter) = self.tuned.get_mut(usize::from(place)) {
+            *filter = values;
         }
     }
 
     pub fn set_rate(&mut self, rate: u32) {
-        self.rate = if rate > 46_000 { &VIDEO } else { &CD };
+        self.rate = usize::from(rate > 46_000);
     }
 
     pub fn set_sound(&mut self, sound: u8) {
@@ -140,61 +101,71 @@ impl Shaper {
     pub fn set_volume(&mut self, volume: u8) {
         let place = i32::from(volume.min(127)) * 16;
         let (step, rest) = ((place / 127) as usize, place % 127);
-        let above = VOLUMES[(step + 1).min(16)];
-        // 16 more bits, so that changes can be slow.
-        self.wanted = (VOLUMES[step] << 16) + ((above - VOLUMES[step]) << 16) / 127 * rest;
+        // With more bits, so that changes can be slow.
+        let between = |steps: &[i32; 17], bits: u32| {
+            (steps[step] << bits) + ((steps[(step + 1).min(16)] - steps[step]) << bits) / 127 * rest
+        };
+        self.wanted = between(&VOLUMES, 16);
+        self.wanted_boost = between(&QUIET_BASS, 6);
     }
 
     pub fn fade_in(&mut self) {
         self.fade = 0;
         self.gain = self.wanted;
+        self.boost = self.most_boost();
+    }
+
+    /// What is left between the volume and the most the converter can give, in 1024ths of
+    /// the music.
+    fn room(&self) -> i32 {
+        (1 << 20) / ((self.gain >> 16) + 1) - 1_024
+    }
+
+    fn most_boost(&self) -> i32 {
+        // The bass boost and the tuned sound say themselves how much they want.
+        let wanted = if self.sound == 0 { self.wanted_boost } else { 1_024 << 6 };
+        wanted.min((self.room() << 10) / BASS_ADDS[usize::from(self.sound.min(2))] << 6)
     }
 
     pub fn run(&mut self, samples: &mut [i16]) {
-        let rate = self.rate;
-        let sound = [&NORMAL, &BASS_BOOST, &self.tuned][usize::from(self.sound.min(2))];
-        let volume = self.gain >> 16;
+        let filters = match self.sound {
+            0 => &sounds::NORMAL[self.rate],
+            1 => &sounds::BASS_BOOST[self.rate],
+            _ => &self.tuned,
+        };
         // Never more than the converter can give: the louder, the less is added.
-        let room = (1 << 20) / (volume + 1) - 1_024;
-        let (most, treble) = (sound.bass.min(room) << 6, sound.treble.min(room));
-        let most_share = room.min(1_024) << 6;
-        // Up to step 12 of 16 the driver has some depth left to give.
-        let cut = usize::from(sound.is_deep && volume <= 400);
-        let deepest = if sound.is_deep { DEEPEST } else { i32::MAX };
+        let most_boost = self.most_boost();
+        let highs = ((self.room() << 10) / HIGHS_ADD).min(1_024);
 
         for samples in samples.chunks_mut(PIECE) {
             let mut line = [0; PIECE];
             let line = &mut line[..samples.len()];
             line.iter_mut().zip(&*samples).for_each(|(y, sample)| *y = i32::from(*sample) << EXTRA);
-            let (first, others) = self.past.split_at_mut(1);
-            filter(line, &rate.cuts[cut], &mut first[0]);
-            let mut plain = [0; PIECE];
-            if sound.used > 0 {
-                plain[..line.len()].copy_from_slice(line);
-            }
-            for (values, past) in sound.filters[..sound.used].iter().zip(others) {
-                filter(line, values, past);
-            }
-            for ((sample, y), plain) in samples.iter_mut().zip(line).zip(plain) {
-                let y = if sound.used > 0 { plain + part(*y - plain, self.share, 16) } else { *y };
-                self.bass += part(self.slope, rate.bass, 20);
-                // 1.41 times the slope: as flat as possible.
-                let push = y - self.bass - self.slope - (self.slope >> 2) - (self.slope >> 3) - (self.slope >> 5);
-                self.slope += part(push, rate.bass, 20);
-                self.dull += part(y - self.dull, rate.treble, 16);
-                let added = part(self.bass, self.boost, 16);
-                let full = y + part(y - self.dull, treble, 10) + added;
+            filter(line, &CUTS[self.rate], &mut self.past[4]);
+            filter(line, &filters[0], &mut self.past[0]);
 
+            let mut before = [0; PIECE];
+            let before = &mut before[..line.len()];
+            before.copy_from_slice(line);
+            filter(line, &filters[2], &mut self.past[2]);
+            filter(line, &filters[3], &mut self.past[3]);
+            if highs < 1_024 {
+                line.iter_mut().zip(&*before).for_each(|(y, before)| *y = before + part(*y - before, highs, 10));
+            }
+            before.copy_from_slice(line);
+            filter(line, &filters[BASS], &mut self.past[BASS]);
+
+            for ((sample, y), before) in samples.iter_mut().zip(line).zip(before) {
+                let full = *before + part(*y - *before, self.boost, 16);
                 // The gain follows the wish over about 6 ms: a jump would click.
                 self.gain += (self.wanted - self.gain) >> 8;
                 let mut out = part(full, self.gain, 26 + EXTRA);
                 // The bass gives way in less than 1 ms and comes back in half a second.
-                if out.abs() > CEILING || part(self.bass + added, self.gain, 26 + EXTRA).abs() > deepest {
+                if out.abs() > CEILING {
                     self.boost -= self.boost >> 5;
-                    self.share -= self.share >> 5;
                 } else {
-                    approach(&mut self.boost, most);
-                    approach(&mut self.share, most_share);
+                    let change = most_boost - self.boost;
+                    self.boost += change / (1 << 14) + change.signum();
                 }
                 if self.fade < FADE {
                     out = out * self.fade / FADE;
@@ -234,11 +205,6 @@ fn filter(line: &mut [i32], values: &Filter, past: &mut Past) {
 
 fn part(value: i32, factor: i32, bits: u32) -> i32 {
     ((i64::from(value) * i64::from(factor)) >> bits) as i32
-}
-
-fn approach(value: &mut i32, wanted: i32) {
-    let change = wanted - *value;
-    *value += change / (1 << 14) + change.signum();
 }
 
 #[cfg(test)]
@@ -282,32 +248,32 @@ mod tests {
     }
 
     #[test]
-    fn the_bass_rises_the_hollow_goes_and_the_deepest_is_cut() {
-        for (hertz, wanted) in [(80.0, 6.3), (100.0, 7.2), (150.0, 6.1), (370.0, -3.0), (1_500.0, 0.3), (10_000.0, 2.2)] {
+    fn the_sounds_are_those_that_were_measured() {
+        let normal = [(40.0, -21.5), (100.0, 8.2), (125.0, 7.7), (350.0, 0.9), (1_000.0, -0.2), (3_400.0, -4.2), (10_000.0, 9.8)];
+        for (hertz, wanted) in normal {
             let found = added(0, 64, hertz, 3_000.0);
             assert!((found - wanted).abs() < 0.5, "{found} dB at {hertz} Hz");
         }
-        assert!(added(0, 64, 20.0, 3_000.0) < -12.0);
+        for (hertz, wanted) in [(100.0, 2.5), (125.0, 4.5), (160.0, 4.6), (1_000.0, 0.2), (3_400.0, 0.0)] {
+            let found = added(1, 64, hertz, 3_000.0) - added(0, 64, hertz, 3_000.0);
+            assert!((found - wanted).abs() < 0.5, "boost: {found} dB at {hertz} Hz");
+        }
     }
 
     #[test]
-    fn the_bass_boost_rises_the_bass_alone_when_there_is_room() {
-        let more = |volume, hertz| added(1, volume, hertz, 3_000.0) - added(0, volume, hertz, 3_000.0);
-        for (hertz, wanted) in [(60.0, 7.5), (80.0, 6.8), (100.0, 4.8), (200.0, 1.1), (1_000.0, 0.0)] {
-            assert!((more(50, hertz) - wanted).abs() < 0.5, "{} dB at {hertz} Hz", more(50, hertz));
-        }
-        // At the top the driver has nothing left to give.
-        assert!(more(127, 60.0).abs() < 0.5, "{} dB", more(127, 60.0));
+    fn the_quieter_the_more_bass() {
+        let bass = |volume| added(0, volume, 106.0, 6_000.0) - added(0, volume, 1_000.0, 6_000.0);
+        let found = [120, 64, 48, 32].map(bass);
+        assert!(found.windows(2).all(|pair| pair[1] > pair[0] + 1.0), "{found:?} dB");
+        assert!((3.3..4.7).contains(&(found[3] - found[1])), "{found:?} dB");
     }
 
     #[test]
     fn a_filter_can_change_while_the_music_plays() {
         let mut shaper = Shaper::new();
         shaper.set_sound(2);
-        // Half of everything, and nothing added.
+        // Half of everything.
         shaper.tune(0, [1 << 28, 0, 0, 0, 0]);
-        shaper.tune(1, OPEN);
-        shaper.tune(4, [0; 5]);
         shaper.set_volume(80);
         shaper.fade_in();
         let gain = f64::from(shaper.wanted) / f64::from(1 << 26);
@@ -319,21 +285,23 @@ mod tests {
 
     #[test]
     fn nothing_asks_for_more_than_there_is() {
-        for sound in 0..3 {
-            for volume in [40, 64, 90, 110, 127] {
-                for notes in [[(55.0, 16_000.0), (900.0, 16_000.0)], [(90.0, 24_000.0), (3_000.0, 8_000.0)]] {
+        let loud = [
+            [(55.0, 16_000.0), (900.0, 16_000.0)],
+            [(110.0, 24_000.0), (3_000.0, 8_000.0)],
+            [(110.0, 16_000.0), (9_000.0, 10_000.0)],
+        ];
+        for sound in [0, 1] {
+            for volume in [32, 64, 90, 110, 127] {
+                for notes in loud {
                     let samples = play(sound, volume, &notes);
                     let cut = samples.iter().filter(|y| y.unsigned_abs() >= 32_767).count();
                     assert!(cut * 500 < samples.len(), "{cut} samples cut, sound {sound}, volume {volume}, {notes:?}");
                 }
-                if sound == 1 && volume < 100 {
-                    let deep = size(&play(sound, volume, &[(60.0, 30_000.0)]), 60.0);
-                    assert!(deep < 18_500.0, "{deep} at 60 Hz, sound {sound}, volume {volume}");
-                }
+                // What the cone cannot follow stays under what the original gave at 60 Hz.
+                let deep = size(&play(sound, volume, &[(50.0, 30_000.0)]), 50.0);
+                assert!(deep < 15_000.0, "{deep} at 50 Hz, sound {sound}, volume {volume}");
             }
         }
-        // At the top little is added, as in the original.
-        assert!(added(0, 127, 150.0, 3_000.0) < 1.5, "{} dB", added(0, 127, 150.0, 3_000.0));
     }
 
     #[test]

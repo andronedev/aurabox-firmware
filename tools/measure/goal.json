@@ -1,6 +1,4 @@
 {
- "bass": 0,
- "treble": 0,
  "filters": [
   {
    "kind": "high_pass",

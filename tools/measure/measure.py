@@ -7,7 +7,7 @@
     ... measure.py show <name> [<name> ...]                        levels side by side
     ... measure.py approach <filters.json> [--volume 4] [--level 0.04] [--times 4]
                                                                     measures, corrects, measures again
-    ... measure.py listen <filters.json> [...]                      compares them with sound 3, by ear
+    ... measure.py listen <filters.json> [...]                      compares them with the normal sound, by ear
     ... measure.py stop
 
 Needs numpy and sox. The recordings are deleted at once: only the answers of the box to
@@ -26,7 +26,6 @@ MICROPHONE = "Micro MacBook Pro"
 FREQUENCIES = np.geomspace(35, 16_000, 213)
 SHOWN = [40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500]
 SOUND, TUNE, VOLUME, STATE = 0xE6, 0xE7, 0x08, 0xE1
-TONE = 4
 OPEN = [1 << 29, 0, 0, 0, 0]
 
 
@@ -53,11 +52,10 @@ def state():
     return dict(zip(names, send(STATE)))
 
 
-def tune(filters, bass=2_200, treble=390):
+def tune(filters):
     values = [[round(v * (1 << 29)) for v in ac.design(**f)] for f in filters]
-    for place, five in enumerate((values + [OPEN] * TONE)[:TONE]):
+    for place, five in enumerate((values + [OPEN] * 4)[:4]):
         send(TUNE, place, *struct.pack("<5i", *five))
-    send(TUNE, TONE, *struct.pack("<5i", bass, treble, 0, 0, 0))
     send(SOUND, 2)
 
 
@@ -131,7 +129,7 @@ def approach(path, level, rounds, output):
     heard = (FREQUENCIES > 110) & (FREQUENCIES < 8_000)
     bares, kept = [], None
     for i in range(rounds):
-        tune(filters, 0, 0)
+        tune(filters)
         levels = ac.response(ac.impulse(play_and_record(played, output), played), FREQUENCIES)
         off = ac.smooth(ac.level_out(levels, FREQUENCIES) - ac.goal(FREQUENCIES), FREQUENCIES, 0.33)
         far = float(np.abs(off[heard]).mean())
@@ -144,8 +142,8 @@ def approach(path, level, rounds, output):
         bares.append(levels - ac.total(filters, FREQUENCIES))
         bare = np.mean([ac.level_out(b, FREQUENCIES) for b in bares], axis=0)
         filters = ac.tailor(ac.smooth(bare, FREQUENCIES, 0.33), FREQUENCIES)
-    path.write_text(json.dumps({"bass": 0, "treble": 0, "filters": kept[1]}, indent=1))
-    tune(kept[1], 0, 0)
+    path.write_text(json.dumps({"filters": kept[1]}, indent=1))
+    tune(kept[1])
     print(f"kept: {kept[0]:.2f} dB from the goal")
     for f in kept[1]:
         print("  ", f)
@@ -153,13 +151,13 @@ def approach(path, level, rounds, output):
 
 def listen(paths):
     """Compares by ear, on music played by the Mac."""
-    choices = [("sound 3", None)] + [(path.stem, json.loads(path.read_text())) for path in paths]
+    choices = [("normal", None)] + [(path.stem, json.loads(path.read_text())["filters"]) for path in paths]
     print("  ", "   ".join(f"{i + 1} = {name}" for i, (name, _) in enumerate(choices)), "  q = stop   (then Enter)")
     while (answer := input("   which one? ").strip()) != "q":
         if not answer.isdigit() or not 1 <= int(answer) <= len(choices):
             continue
         name, filters = choices[int(answer) - 1]
-        tune(**filters) if filters else send(SOUND, 0)
+        tune(filters) if filters else send(SOUND, 0)
         print(f"   you hear {name}")
 
 
@@ -194,8 +192,8 @@ if __name__ == "__main__":
             match given.values[0]:
                 case "normal": send(SOUND, 0)
                 case "boost": send(SOUND, 1)
-                case "bare": tune([], 0, 0)
-                case "tuned": tune(**json.loads(pathlib.Path(given.values[1]).read_text()))
+                case "bare": tune([])
+                case "tuned": tune(json.loads(pathlib.Path(given.values[1]).read_text())["filters"])
         case "sweep": sweep(given.values[0], given.level, given.times, given.output or device())
         case "show": show(given.values)
         case "approach": approach(pathlib.Path(given.values[0]), given.level, given.times, given.output or device())

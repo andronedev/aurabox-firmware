@@ -164,7 +164,7 @@ fn a_lost_packet_is_hidden() {
     let (player, holed) = play_aac(usize::MAX, |sequence| sequence == 30);
     let counters = player.counters();
     assert_eq!((counters.missing, counters.damaged, counters.gaps), (1, 0, 0));
-    let step = |sound: &[i16]| sound.windows(2).map(|pair| pair[0].abs_diff(pair[1])).max().unwrap();
+    let step = |sound: &[i16]| sound.windows(2).map(|pair| u32::from(pair[0].abs_diff(pair[1]))).max().unwrap();
     assert!(step(&holed) <= step(&whole) * 5 / 4, "no click: {} {}", step(&holed), step(&whole));
     // Time went on: a while later the music is the same again.
     let end = whole.len() - 8 * 1_024;

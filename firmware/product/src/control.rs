@@ -181,7 +181,7 @@ pub enum Command {
     Previous,
     /// From 0 to 2.
     SetSound(u8),
-    /// One filter of the third sound, or its bass and treble: see `player::shaper`.
+    /// One filter of the third sound: see `player::shaper`.
     Tune(u8, [i32; 5]),
 }
 
@@ -248,7 +248,7 @@ impl Command {
             (code::NEXT, []) => Self::Next,
             (code::PREVIOUS, []) => Self::Previous,
             (code::SET_SOUND, [sound @ 0..=2]) => Self::SetSound(*sound),
-            (code::TUNE, [place @ 0..=4, values @ ..]) if values.len() == 20 => {
+            (code::TUNE, [place @ 0..=3, values @ ..]) if values.len() == 20 => {
                 let mut words = [0; 5];
                 for (word, bytes) in words.iter_mut().zip(values.chunks_exact(4)) {
                     *word = i32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);

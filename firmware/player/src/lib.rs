@@ -7,6 +7,7 @@ pub mod chime;
 mod packets;
 mod resampler;
 mod shaper;
+mod sounds;
 mod taps;
 
 use audio::Concealment;
