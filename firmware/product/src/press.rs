@@ -33,8 +33,10 @@ impl<const N: usize> Presses<N> {
         Self { holds: [Hold { since: 0, is_held: false, is_done: false }; N] }
     }
 
+    /// Buttons held together mean something else, and count for nothing here.
     pub fn update(&mut self, held: u8, now: u32) -> Option<(usize, Press)> {
         let mut found = None;
+        let is_together = held.count_ones() > 1;
         for (i, hold) in self.holds.iter_mut().enumerate() {
             let is_held = held >> i & 1 == 1;
             match (hold.is_held, is_held) {
@@ -51,6 +53,7 @@ impl<const N: usize> Presses<N> {
                 }
                 _ => {}
             }
+            hold.is_done |= is_together && is_held;
         }
         found
     }
@@ -59,6 +62,13 @@ impl<const N: usize> Presses<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn buttons_held_together_are_no_presses() {
+        let mut presses = Presses::<5>::new();
+        let held = |now| if now < 100 { 0b01 } else if now < 2_000 { 0b11 } else { 0b10 };
+        assert!((0..4_000).step_by(10).all(|now| presses.update(if now < 3_000 { held(now) } else { 0 }, now).is_none()));
+    }
 
     #[test]
     fn a_long_press_counts_once_and_never_as_a_short_one() {

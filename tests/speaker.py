@@ -17,7 +17,7 @@ from unicorn.arm_const import UC_ARM_REG_CPSR
 
 import speaker_log
 from bluetooth import BOX, PHONE, Radio, Trust
-from chip import STACK, START, Chip
+from chip import PROCESSOR, STACK, START, Chip
 
 ROOT = Path(__file__).parent.parent
 PROGRAM = ROOT / "firmware/target/speaker.bin"
@@ -157,6 +157,7 @@ class World:
         await asyncio.wait([self.running])
         log = self.log()
         assert self.chip.finished and log[-1][1] == "Ended", speaker_log.show(log)
+        assert self.chip.regs[PROCESSOR] == START[PROCESSOR], "the boot ROM needs its own clock"
         return {name: value for _, name, value in log}
 
     async def start(self):

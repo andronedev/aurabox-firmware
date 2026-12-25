@@ -319,7 +319,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
                 note(Note::Button, held.into());
             }
             let is_ending = held & END_BUTTONS == END_BUTTONS;
-            speaker.product.buttons(if is_ending { held & !END_BUTTONS } else { held });
+            speaker.product.buttons(held);
             let since = is_ending.then(|| end_since.unwrap_or(now));
             if since.is_some_and(|since| now.wrapping_sub(since) > END_TIME) {
                 break;
@@ -348,6 +348,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
             output.set_rate(output::rate_for(format));
         }
         speaker.player.set_volume(speaker.product.volume());
+        speaker.player.set_sound(speaker.product.sound());
         output.fill(&mut speaker.player);
 
         while has_radio && radio.can_send() && host.transmit(|byte| radio.send_byte(byte)) {
@@ -427,6 +428,7 @@ extern "C" fn main() {
     let registers = cpu::Registers::save();
     let interrupts = Interrupts::install();
     cpu::enable_caches();
+    cpu::full_speed();
     log::start();
     let mut screen = Screen { lines: Sm1640::new(Leds::claim()), shown: None };
     if interrupts.start() {

@@ -48,12 +48,15 @@ const CALL_PAUSE: u32 = 2_000;
 
 /// Pictures sent one after the other by the original application.
 const FRAMES: usize = 12;
+/// Plus and light together, in the order of `BUTTONS`.
+const SOUND_BUTTONS: u8 = 0b11000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Overlay {
     Volume,
     Battery,
     Paired,
+    Sound,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -95,6 +98,9 @@ pub struct Product {
     power: Power,
     now: u32,
     volume: u8,
+    /// How much bass is added, from 0 to 2.
+    sound: u8,
+    is_changing_sound: bool,
     view: View,
     /// Pictures drawn by the application or the home, shown instead of the view.
     pictures: Pictures,
@@ -132,6 +138,8 @@ impl Product {
             power: Power::On,
             now: 0,
             volume: 48,
+            sound: 2,
+            is_changing_sound: false,
             view: View::Clock,
             pictures: Pictures::new(),
             lamp: Color::White,
@@ -161,6 +169,10 @@ impl Product {
 
     pub fn volume(&self) -> u8 {
         self.volume
+    }
+
+    pub fn sound(&self) -> u8 {
+        self.sound
     }
 
     /// The link whose music is to be played, if any.
@@ -249,7 +261,13 @@ impl Product {
     /// `raw` holds one bit per button, bounces included. To call every 10 ms.
     pub fn buttons(&mut self, raw: u8) {
         self.debounce.update(raw);
-        let Some((i, press)) = self.presses.update(self.debounce.held(), self.now) else { return };
+        let held = self.debounce.held();
+        let was_changing = core::mem::replace(&mut self.is_changing_sound, held == SOUND_BUTTONS);
+        if self.is_changing_sound && !was_changing {
+            self.sound = (self.sound + 1) % 3;
+            self.show(Overlay::Sound);
+        }
+        let Some((i, press)) = self.presses.update(held, self.now) else { return };
         let key = BUTTONS[i].key;
         if self.power == Power::Standby {
             self.set_power(Power::On);
@@ -586,6 +604,7 @@ impl Product {
             Some((Overlay::Volume, _)) => scenes::volume(self.volume),
             Some((Overlay::Battery, _)) => scenes::battery(self.battery, self.is_plugged),
             Some((Overlay::Paired, _)) => scenes::paired(),
+            Some((Overlay::Sound, _)) => scenes::sound(self.sound),
             None if self.is_pairing() => scenes::pairing(self.now),
             None => match self.pictures.now(self.now) {
                 Some(picture) => picture,

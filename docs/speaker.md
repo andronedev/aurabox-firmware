@@ -6,7 +6,8 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 
 | Run | Works | Does not |
 |---|---|---|
-| 2026-12-25, first | screen, buttons, battery, temperature, converter opened and closed, radio reset and its version (RTL8761A, Bluetooth 4.0), end | patch of the radio not read: [first flash command lost](usb-boot.md); converter [twice as fast](audio.md) as thought. Both fixed since, **not yet tried again** |
+| 2026-12-25, first | screen, buttons, battery, temperature, converter opened and closed, radio reset and its version (RTL8761A, Bluetooth 4.0), end | patch of the radio not read: [first flash command lost](usb-boot.md); converter [twice as fast](audio.md) as thought. Both fixed since |
+| 2026-12-25, third | phone paired without a code, AAC at 44.1 kHz, 95 s of music without a lost packet, buttons, standby, the phone back in 0.6 s and the box woken by the music. Clear sound, the voices well heard | flat, hollow, little bass: no equaliser yet. Processor busy 90 to 97 % of the time, 27 then 44 blocks missing (10 and 16 ms): it was left at [60 MHz](hardware.md). Three sounds and 120 MHz since, **not yet tried** |
 
 ## What it does
 
@@ -19,7 +20,8 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 | Waiting line | 150 ms; the delay is told to the phone, for videos |
 | Clocks | the box follows the phone's by resampling, at most 0.2 % |
 | Lost packets | hidden by a short fade, no click |
-| Protection | 80 Hz high-pass, the original's volume table |
+| Tone | three sounds, below |
+| Protection | 80 Hz high-pass, the original's volume table, no more bass than the converter has room for |
 | Two phones | both connected, one heard |
 | Original application | its serial port and commands still work, see below |
 | Microphone | no hands-free profile; every register write is checked |
@@ -32,9 +34,25 @@ The whole firmware, run from RAM over USB: nothing is written to the flash. Test
 | play | play, pause | pairing |
 | minus, plus | volume | previous, next |
 | light | next view | brightness |
+| plus and light together | next sound, its number on the screen | |
 | minus and plus together, 3 s | | end of the program (RAM runs only) |
 
 In standby any button wakes the box, and so do the home and music that starts.
+
+## Three sounds
+
+What is added to the music, in dB, at half volume (`player::shaper`):
+
+| Hz | 60 | 80 | 100 | 150 | 200 | 370 | 1000 | 3000 | 10000 |
+|---|---|---|---|---|---|---|---|---|---|
+| 1, as recorded | | | | | | | | | |
+| 2, more bass | 5.6 | 5.3 | 4.8 | 2.7 | 0.3 | -1.4 | -0.1 | 0.9 | 1.5 |
+| 3, the most bass | 9.7 | 9.3 | 8.8 | 6.5 | 3.1 | -3.0 | -0.2 | 1.3 | 2.2 |
+
+- The louder the volume, the less is added: 7 dB at step 12 of 16, less than 1 dB at the top. The driver never gets more than the original gave it at its loudest.
+- When a note still asks for too much, only the bass gives way, in less than 1 ms, and comes back in half a second.
+- The dip around 370 Hz is where a small box sounds hollow.
+- Set by ear and by the numbers of the original ([sound](audio.md)), never measured.
 
 ## Red digits
 
@@ -80,8 +98,8 @@ The home, over its own channel (L2CAP `0x1001`, encrypted, no framing) or the se
 | `0x800400` | 1 KB | table of pages, for the caches |
 | `0x800800` | 13.5 KB | log, lines from and to the radio |
 | `0x803E00` | 192 | known phones |
-| `0x804040` | 133 KB | program and data |
-| `0x825700` | about 5.3 KB | stack, on the boot ROM's |
+| `0x804040` | 134 KB | program and data |
+| `0x825800` | about 5 KB | stack, on the boot ROM's |
 | `0x827000` | 1.5 KB | buffers of the peripherals |
 
 It is nearly full: `build.sh` prints the sizes, and the log ends with the bytes of stack never used (`StackLeft`).
@@ -90,10 +108,10 @@ It is nearly full: `build.sh` prints the sizes, and the log ends with the bytes 
 
 | | |
 |---|---|
-| Processor, music | 60 % in SBC, 66 % in AAC at 48 kHz, counting two cycles per instruction |
+| Processor, music | 63 to 71 %, at 120 MHz and two cycles per instruction. The box needed about 1.6 |
 | Processor, standby | 0.5 % |
 | Pure 1 kHz note | everything else 58 to 61 dB below, at half volume |
-| Stack never used | 1.9 KB in AAC, 3.1 KB in SBC |
+| Stack never used | 1.2 KB in AAC, 2.4 KB in SBC |
 
 The emulator follows what these pages say of the chip. It proves the program, not the pages.
 

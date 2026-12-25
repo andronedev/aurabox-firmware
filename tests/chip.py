@@ -11,7 +11,9 @@ from collections import deque
 from unicorn import (UC_ARCH_ARM, UC_ERR_INSN_INVALID, UC_HOOK_INTR, UC_HOOK_MEM_INVALID, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE, UC_MODE_ARM, Uc, UcError)
 from unicorn.arm_const import *
 
-PER_US = 60  # instructions in a microsecond: 120 MHz, two cycles each
+# Instructions in a microsecond. The box spent 93 % of its time on music in AAC at 60 MHz
+# (2026-12-25), which makes 38; at full speed, 120 MHz, this counts on less than twice that.
+PER_US, PER_US_FAST, PROCESSOR, FULL_SPEED = 38, 60, 0x400004, 1 << 15
 SLICE = 1200
 RETURN = 0x100
 STACK = 0x826C00  # about where the boot ROM's stack is when it calls a program
@@ -270,7 +272,7 @@ class Chip:
                     wake = min([t for t in (self.deadline, self.next_arrival()) if t is not None], default=self.now + 100)
                     if wake > self.now: self.idle += wake - self.now; self.now = wake
             else:
-                self.now = max(self.now, begin + SLICE / PER_US)
+                self.now = max(self.now, begin + SLICE / (PER_US_FAST if self.regs[PROCESSOR] & FULL_SPEED else PER_US))
 
     # The screen.
 

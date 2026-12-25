@@ -139,6 +139,11 @@ impl Player {
         self.shaper.set_volume(volume);
     }
 
+    /// 0 as recorded, 1 and 2 with more and more bass.
+    pub fn set_sound(&mut self, sound: u8) {
+        self.shaper.set_sound(sound);
+    }
+
     /// How loud the music is in ten bands, the lowest first, each from 0 to 10.
     pub fn levels(&mut self) -> [u8; 10] {
         self.analyser.levels()

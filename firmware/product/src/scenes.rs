@@ -195,6 +195,13 @@ pub fn volume(volume: u8) -> Canvas {
     })
 }
 
+/// The number of the sound, from 1.
+pub fn sound(sound: u8) -> Canvas {
+    let mut canvas = Canvas::from_fn(|_, _| Color::Black);
+    canvas.draw_digit(3, 2, usize::from(sound) + 1, Color::Magenta);
+    canvas
+}
+
 /// `level` goes from 0 to 6.
 pub fn battery(level: u32, is_plugged: bool) -> Canvas {
     let color = match level {

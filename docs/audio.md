@@ -281,10 +281,23 @@ Switching the whole box off, in the original: amplifier off, 500 ms, GPIO 41 low
 | Mute | amplifier off first, then path off | P 0x883B48 |
 | Software volume, 0 to 16, out of 1024 | 0, 6, 15, 34, 60, 91, 125, 170, 250, 284, 340, 390, 450, 535, 680, 825, 950 | P 0x8E3D2C, 0x884260 |
 | The same in dB, 1 to 16 | -44.6, -36.7, -29.6, -24.6, -21.0, -18.3, -15.6, -12.2, -11.1, -9.6, -8.4, -7.1, -5.6, -3.6, -1.9, -0.7 | computed |
-| EQ for Bluetooth music | 5 to 6 bands that change with the volume, first gain -1 dB | P 0x884BBC |
+| EQ for Bluetooth music | 5 to 6 bands that change with the volume, table below, -1 dB before | P 0x884BBC |
 | First EQ band | 70 Hz (steps 1-7), 80 Hz (8-14), 90 Hz (15-16) | P 0x884BDE, 0x884CAC, 0x884D38 |
 | Its type | high-pass: only types 1 and 2 are accepted with 0 dB, and a low-pass at 70 Hz would remove the music | L 0x8D3004 |
 | Automatic level control ("ASLC") | code present in the EQ library; whether it is active for music is U | P 0x8D0C40 |
+
+The bands of the equaliser, by volume step, in Hz and dB (P 0x884BBC). The kinds are numbers in the code: 1 high-pass is L, and so are 3 high shelf, 4 low shelf and 5 bell, which fit their frequencies.
+
+| Steps | High-pass | Low bands | High shelves |
+|---|---|---|---|
+| 1, 2 | 70 | bell 250 +3.5, shelf 300 +1.0 | 16000 +0.2, 20000 +2.0 |
+| 3 to 5 | 70 | bell 250 +3.2, shelf 300 +1.0 | 16000 +0.2, 20000 +2.0 |
+| 6, 7 | 70 | shelf 250 +3.0, shelf 300 +3.0 | 16000 +0.2, 20000 +2.0 |
+| 8 to 11 | 80 | shelf 250 +2.4, shelf 300 +2.5 | 16000 +0.2, 20000 +2.0 |
+| 12 to 14 | 80 | shelf 250 +2.2, shelf 300 +2.1 | none |
+| 15, 16 | 90 | bell 100 +1.5, 180 0, 250 +1.2 | 16000 +0.1, 20000 +0.5 |
+
+The high-pass and most bands have a Q of 1.2, the first low band 4.0 below step 15. The original also has "MvBass" and "3DEnhance" effects; whether music uses them is U.
 
 No hardware limiter was found. **The bass cut and the -0.7 dB ceiling are the only protection seen, both in software.** A driver of ours should (mine): cut below 90 Hz, cap the signal, and start near step 5 (-21 dB).
 

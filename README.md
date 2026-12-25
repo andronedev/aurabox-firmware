@@ -12,7 +12,7 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 | Full flash backup | done, two identical reads |
 | Restore test with the original firmware | next |
 | Custom firmware in Rust, on the box | runs from RAM: screen, buttons, battery and temperature work |
-| Speaker: phones, SBC and AAC, standby, the home's commands | complete in the emulated box; on the real one it starts and ends well, the radio is next |
+| Speaker: phones, SBC and AAC, standby, the home's commands | works on the box from RAM; its tone is being set |
 
 ## Rules
 

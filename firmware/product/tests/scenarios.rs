@@ -184,6 +184,19 @@ fn buttons_drive_the_phone() {
 }
 
 #[test]
+fn plus_and_light_together_change_the_sound_and_nothing_else() {
+    const LIGHT: u8 = 1 << 4;
+    let mut this = Box::new();
+    let (first, volume) = (this.product.sound(), this.product.volume());
+    for i in 1..=3 {
+        this.hold(PLUS | LIGHT, 300);
+        this.wait(200);
+        assert_eq!(this.product.sound(), (first + i) % 3);
+    }
+    assert_eq!(this.product.volume(), volume);
+}
+
+#[test]
 fn the_pairing_door_closes_by_itself() {
     let mut this = Box::knowing(&[PHONE]);
     this.actions();

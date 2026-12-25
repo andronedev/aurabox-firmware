@@ -28,6 +28,13 @@ pub fn set_instruction_cache(on: bool) {
     }
 }
 
+/// USB boot leaves the processor at 60 MHz, half of what its clock allows: too little for
+/// music. The clock of the peripherals does not change. `Registers::restore` goes back.
+pub fn full_speed() {
+    const FULL: u32 = 1 << 15;
+    set(CLOCK, FULL);
+}
+
 /// Sections of 1 MB. The table ends after the RAM: nothing else is ever addressed,
 /// and what follows it in memory is used for something else.
 const SECTIONS: *mut u32 = 0x80_4000 as *mut u32;
@@ -296,10 +303,12 @@ impl Interrupts {
     }
 }
 
-/// The registers that the boot ROM needs as it left them to answer over USB again.
-pub struct Registers([u32; 6]);
+const CLOCK: usize = 0x40_0004;
 
-const FOR_THE_ROM: [usize; 6] = [GATES, 0x41_0000, 0x41_0020, 0x41_0028, 0x41_002C, 0x43_6000];
+/// The registers that the boot ROM needs as it left them to answer over USB again.
+pub struct Registers([u32; 7]);
+
+const FOR_THE_ROM: [usize; 7] = [CLOCK, GATES, 0x41_0000, 0x41_0020, 0x41_0028, 0x41_002C, 0x43_6000];
 
 impl Registers {
     pub fn save() -> Self {

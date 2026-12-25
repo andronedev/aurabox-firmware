@@ -16,7 +16,7 @@ from read_boot import IDENTIFY, OUT, connect, give_to_user
 BUILT = OUT.parent / "firmware/target"
 REPORT = 0x80FF00
 LATE = 40
-SPEAKER, SPEAKER_END = 0x804040, 0x825700
+SPEAKER, SPEAKER_END = 0x804040, 0x825800
 # The phones the box knows, with their keys: never in git.
 PHONES = OUT / "phones.bin"
 
@@ -72,11 +72,12 @@ def keep(path, data):
 
 TO_TRY = """The speaker runs. Take your time, nothing stops it.
 
-  1. two soft notes at the start
-  2. phone: forget the old AuraBox, then connect to the new one (no code)
-  3. play music you know well: right pitch? clean?
-  4. buttons, left to right: battery, play/pause, volume down, volume up, next view
-  5. hold power 1 s for standby, then play again from the phone: it wakes by itself
+  1. phone: it comes back by itself, or pick AuraBox. Play music you know well.
+  2. hold light and plus together: the sound changes, with its number on the screen
+       1 as recorded (what you heard before)   2 more bass   3 the most bass
+     Compare them on the same song, quiet, then loud. It starts on 3.
+  3. listen for cuts or crackles, and try a video too
+  4. hold power 1 s for standby, then play again from the phone: it wakes by itself
 
 To end: hold minus and plus together until the screen goes dark (3 s).
 A red digit: note it. After a red 5 it has stopped by itself.
