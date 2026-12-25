@@ -27,6 +27,7 @@ CONVERTER, HEADPHONE, RECORDER, MICROPHONE = 0x400064, 0x40005C, 0x400068, 0x400
 MUX_A, MUX_B, IN_A, OUT_A, IN_B, OUT_B = 0x400074, 0x400108, 0x40007C, 0x400080, 0x400084, 0x400088
 PINS_PLUG, PINS_20, PINS_LOW = 0x400098, 0x40009C, 0x4000BC
 ADC_START, ADC_RESULT, ADC_INPUT = 0x400064, 0x400070, 0x400094
+CLOCK_BUS, CLOCK_VALUE = 0x400020, 0x400024
 BUFFERS, SOUND_LEVELS, SOUND_USERS, UART_USERS, IN_USE, UART_LEVELS = (0x410000 + o for o in (0, 0x10, 0x20, 0x28, 0x2C, 0x30))
 UART, UART_STATUS, UART_COUNTS, UART_SETUP = 0x436000, 0x436004, 0x436008, 0x43600C
 SOUND, SOUND_FORMAT = 0x480000, 0x480004
@@ -40,8 +41,11 @@ START = {
     SOUND_USERS: 0x380, UART: 0x00200208, NORMAL: 0, FAST: 0,
 }
 PLAIN = {TIMER, STOPWATCH, EVENTS, CONVERTER, ADC_RESULT, UART_USERS, IN_USE, UART_STATUS, UART_SETUP, SOUND, SOUND_FORMAT,
-         FLASH, FLASH_COUNT, 0x4A0010, 0x4A0014, FLASH_SEND}
-READ_ONLY = {PENDING, STOPWATCH_NOW, PINS_PLUG, PINS_20, PINS_LOW, SOUND_LEVELS, UART_LEVELS, UART_COUNTS, FLASH_STATUS, FLASH_RECEIVE}
+         FLASH, FLASH_COUNT, 0x4A0010, 0x4A0014, FLASH_SEND, CLOCK_BUS}
+READ_ONLY = {PENDING, STOPWATCH_NOW, PINS_PLUG, PINS_20, PINS_LOW, SOUND_LEVELS, UART_LEVELS, UART_COUNTS, FLASH_STATUS, FLASH_RECEIVE, CLOCK_VALUE}
+
+# Where the program may write in the flash, and only when the box started it by itself.
+SETTINGS, ORIGIN, FROM_FLASH = range(0x1FE000, 0x200000), 0x803EC0, b"FLSH"
 
 # Bits that keep the microphone off, from the original firmware: (must stay 0, must stay 1).
 # Written here a second time on purpose: the program is not to be its own judge.
@@ -88,7 +92,9 @@ class Chip:
         self.tick_period = None
         self.stopwatch, self.polls = 0.0, 0
         self.leds, self.scenes, self.last_lit = [Leds() for _ in CLOCK], [], None
-        self.flash, self.flash_command = flash or b"", []
+        self.flash, self.flash_command = bytearray(flash or b""), []
+        self.flash_is_open, self.flash_busy, self.flash_changes = False, 0.0, []
+        self.ended = None  # "off" or "restart", for a program that does not go back to the boot ROM
         self.flash_listens = False  # the box lost the first command after its start
         self.flash_is_silent = flash_is_silent
         self.converter_mhz = converter_mhz  # 240 is what the box showed, 120 what the original's formula gives
@@ -106,6 +112,7 @@ class Chip:
         mu.mem_map(0, 0x8000)
         mu.mem_map(0x800000, 0x28000)
         mu.mem_map(0x400000, 0x100000)
+        mu.mem_write(0, struct.pack("<I", 0xEAFFFFFE))  # a restart stays here
         for vector in range(4, 0x20, 4):  # as in the ROM
             mu.mem_write(vector, struct.pack("<I", 0xE59FF070))
             mu.mem_write(vector + 0x78, struct.pack("<I", 0x800000 + vector))
@@ -158,11 +165,13 @@ class Chip:
         elif address == FLASH_RECEIVE:
             if not self.flash_listens: v = 0
             elif self.flash_command[:1] == [0x9F]: v = 0x1640C8
+            elif self.flash_command[:1] == [5]: v = (self.now < self.flash_busy) | self.flash_is_open << 1
             else:
                 start = int.from_bytes(bytes(self.flash_command[1:4]), "big")
                 if self.flash_command[:1] != [3]: self.wrong(f"flash command {self.flash_command}")
                 v = int.from_bytes(self.flash[start:start + 4].ljust(4, b"\xff"), "little")
                 self.flash_command[1:4] = (start + 4).to_bytes(3, "big")
+        elif address == CLOCK_VALUE: v = 0
         elif address == DIVIDER: v = regs[DIVIDER] & ~0x100
         elif address in regs: v = regs[address]
         else: self.wrong(f"read of {address:#x}"); v = 0
@@ -195,11 +204,34 @@ class Chip:
             if value & 0x10000: self.send(value >> 4 & 0xFFF)
         elif address == FLASH and not value & 0x20:
             if self.flash_command: self.flash_listens = not self.flash_is_silent
+            self.change_flash(bytes(self.flash_command))
             self.flash_command = []
+        elif address == CLOCK_BUS and value & 0x2280000 == 0x2280000 and not value & 0x20000 and value >> 14 & 7 == 7 and value & 0x80:
+            self.ended, self.finished = "off", True
+            uc.emu_stop()
         elif address == FLASH_SEND:
             self.flash_command.append(value & 0xFF)
-            if self.flash_command[0] not in (3, 0x9F): self.wrong(f"flash command {self.flash_command[0]:#x}")
+            if self.flash_command[0] not in (2, 3, 5, 6, 0x20, 0x9F): self.wrong(f"flash command {self.flash_command[0]:#x}")
         elif address == SOUND and value & ~old & 2: self.play_place = 0
+
+    def change_flash(self, command):
+        if not command or self.flash_is_silent or command[0] in (3, 5, 0x9F): return
+        if self.now < self.flash_busy: return self.wrong(f"flash command {command[0]:#x} while it works")
+        if command[0] == 6: self.flash_is_open = True; return
+        place, data = int.from_bytes(command[1:4], "big"), command[4:]
+        if not self.flash_is_open: return self.wrong("a write that was not allowed first")
+        if place not in SETTINGS: return self.wrong(f"the flash was written at {place:#x}")
+        if self.mu.mem_read(ORIGIN, 4) != FROM_FLASH: return self.wrong("the flash was written by a program run from RAM")
+        if command[0] == 0x20:
+            place &= ~0xFFF
+            self.flash[place:place + 0x1000] = b"\xff" * 0x1000
+            self.flash_busy = self.now + 60_000
+        else:
+            if place & 0xFF or len(data) != 256: return self.wrong(f"{len(data)} bytes written at {place:#x}")
+            self.flash[place:place + 256] = bytes(a & b for a, b in zip(self.flash[place:place + 256], data))
+            self.flash_busy = self.now + 1_000
+        self.flash_is_open = False
+        self.flash_changes.append((self.now, command[0], place))
 
     def on_exception(self, uc, number, _):
         self.exception = number
@@ -263,7 +295,9 @@ class Chip:
             thumb = cpsr >> 5 & 1
             pc = self.mu.reg_read(UC_ARM_REG_PC)
             self.pc = pc | thumb
+            if self.finished: return
             if pc == RETURN: self.finished = True; return
+            if pc == 0: self.ended, self.finished = "restart", True; return
             if self.exception is not None: self.raise_exception(); continue
             if not thumb and struct.unpack("<I", self.mu.mem_read(pc - 4, 4))[0] & 0xFFFF0FFF == WAIT & 0xFFFF0FFF:
                 # Asleep: straight to the next event.

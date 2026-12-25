@@ -88,7 +88,8 @@ A red digit: note it. After a red 5 it has stopped by itself.
 def run_speaker(box, program, wait=input):
     box.room = speaker_log.SAVED, SPEAKER_END
     phones = PHONES.read_bytes() if PHONES.exists() else b""
-    box.load(speaker_log.SAVED, phones.ljust(speaker_log.SAVED_SIZE, b"\0"))
+    # The zeros after the phones tell the program that it was not started from the flash.
+    box.load(speaker_log.SAVED, phones.ljust(0x100, b"\0"))
     prepare(box, program, SPEAKER)
     box.run(SPEAKER)
     print(TO_TRY, flush=True)

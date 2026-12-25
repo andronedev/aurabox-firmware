@@ -20,6 +20,8 @@ pub mod leds;
 #[cfg(target_arch = "arm")]
 pub mod pins;
 #[cfg(target_arch = "arm")]
+pub mod power;
+#[cfg(target_arch = "arm")]
 pub mod radio;
 #[cfg(target_arch = "arm")]
 pub mod rescue;

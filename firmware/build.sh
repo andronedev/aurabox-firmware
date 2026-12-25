@@ -11,6 +11,8 @@ RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Dwarnings -Zunstable-options -Cpanic=immediate-abo
     cargo build --quiet --release -Zbuild-std=core -Zbuild-std-features=compiler-builtins-mem \
     -Zprofile-rustflags --config "profile.release.package.bluetooth.$thumb" \
     --config "profile.release.package.product.$thumb" --config "profile.release.package.ram.$thumb" \
+    --config "profile.release.package.display.$thumb" --config "profile.release.package.sensors.$thumb" \
+    --config "profile.release.package.board.$thumb" \
     --target armv5te-none-eabi -p ram
 llvm="$(brew --prefix llvm@14 2>/dev/null)/bin"
 [ -x "$llvm/llvm-objcopy" ] || llvm="$(brew --prefix llvm)/bin"

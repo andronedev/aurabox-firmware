@@ -148,6 +148,7 @@ global_asm!(
     "bl {fast}",
     "ldm sp!, {{r0-r3, r12, pc}}^",
     // Each mode has its own stack pointer. Comes back in the mode it was called in.
+    ".type set_interrupt_stacks, %function",
     "set_interrupt_stacks:",
     "mrs r2, cpsr",
     "bic r3, r2, #0x1F",
@@ -320,6 +321,14 @@ impl Registers {
             write(address, value);
         }
     }
+}
+
+/// Leaves the program for the code at this address.
+#[instruction_set(arm::a32)]
+#[inline(never)]
+pub(crate) fn jump(address: u32) -> ! {
+    // SAFETY: nothing of the program is used again.
+    unsafe { asm!("bx {address}", address = in(reg) address, options(noreturn, nostack)) }
 }
 
 /// Lets the radio interrupt the program as soon as it sends something.

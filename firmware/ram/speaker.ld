@@ -5,7 +5,9 @@ MEMORY {
     STACKS : ORIGIN = 0x800020, LENGTH = 0x3E0
     /* 0x800400: table of pages, src/cpu.rs of `board`. */
     LOW : ORIGIN = 0x800800, LENGTH = 0x3600
-    SAVED : ORIGIN = 0x803E00, LENGTH = 0x200
+    SAVED : ORIGIN = 0x803E00, LENGTH = 0xBC
+    /* 0x803EBC: count of crashes. 0x803EC0: where the program comes from. 0x803EC4 to
+       0x804000: start/load.s, for a new start after a crash. */
     /* 0x804000: table of sections. */
     RAM : ORIGIN = 0x804040, LENGTH = 0x825800 - 0x804040
 }

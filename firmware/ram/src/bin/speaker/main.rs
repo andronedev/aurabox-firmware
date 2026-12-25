@@ -19,7 +19,7 @@ use board::leds::Leds;
 use board::radio::{self, Radio};
 use board::rescue::{self, Crash};
 use board::time::{self, Stopwatch};
-use board::{inputs, pins, sound};
+use board::{inputs, pins, power, sound};
 use display::{Brightness, Canvas, Color, Sm1640};
 use player::Player;
 use product::product::SILENCE;
@@ -29,6 +29,7 @@ use sensors::celsius_tenths;
 use cell::Global;
 use log::{Note, note};
 use output::Output;
+use saved::Keeper;
 
 const BUTTON_PERIOD: u32 = 10;
 const PICTURE_PERIOD: u32 = 40;
@@ -38,6 +39,15 @@ const COUNTERS_PERIOD: u32 = 30_000;
 const END_BUTTONS: u8 = 0b01100;
 const END_TIME: u32 = 3_000;
 const RADIO_STARTS: u32 = 3;
+/// After this the crashes before it are forgotten.
+const HEALTHY_TIME: u32 = 600_000;
+
+/// What comes after the program, once it is installed.
+#[derive(Clone, Copy)]
+enum End {
+    Restart,
+    Off,
+}
 
 /// The box as the Bluetooth stack sees it.
 struct Speaker {
@@ -267,7 +277,7 @@ fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32, 
 }
 
 #[inline(never)]
-fn act(host: &mut Host, speaker: &mut Speaker) -> bool {
+fn act(host: &mut Host, speaker: &mut Speaker, keeper: &mut Keeper) -> bool {
     let Some(action) = speaker.product.next_action() else { return false };
     match action {
         Action::OpenTo { known, new } => host.open_to(known, new),
@@ -282,14 +292,14 @@ fn act(host: &mut Host, speaker: &mut Speaker) -> bool {
         Action::SendSerial(link, message) => _ = host.send_serial(link, message.as_bytes()),
         Action::SendHome(link, message) => _ = host.send_home(link, message.as_bytes()),
         Action::Tune(place, values) => speaker.player.tune(place, values),
-        Action::Save => saved::store(speaker.product.phones()),
+        Action::Save => keeper.phones_changed(),
     }
     true
 }
 
-fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut Screen) {
+fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut Screen) -> End {
     let mut output = Output::new();
-    saved::load(&mut speaker.product);
+    let mut keeper = Keeper::load(&mut speaker.product);
     screen.show_start();
     output.open();
     if output.is_broken() {
@@ -301,8 +311,9 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
     let now = time::now();
     let (mut buttons_due, mut picture_due, mut measure_due, mut counters_due) = (now, now, now, now);
     let (mut last_held, mut end_since) = (0, None);
-    let mut power = Power::On;
+    let mut state = Power::On;
     let (mut idle, mut written) = (0, [0; 12]);
+    let mut end = End::Restart;
     loop {
         rescue::alive();
         let now = time::now();
@@ -332,14 +343,24 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
         if is_due(now, &mut measure_due, MEASURE_PERIOD) {
             let celsius = (celsius_tenths(inputs::thermistor_mv()) + 5) / 10;
             speaker.product.sensors(celsius, inputs::battery_mv(), inputs::plugged_in());
+            keeper.tick(now, &speaker.product, speaker.heard.is_none());
+            if power::is_installed() {
+                if speaker.product.is_worn_out() {
+                    end = End::Off;
+                    break;
+                }
+                if now > HEALTHY_TIME {
+                    power::forget_crashes();
+                }
+            }
         }
-        while act(host, speaker) {}
+        while act(host, speaker, &mut keeper) {}
         speaker.follow();
 
-        if speaker.product.power() != power {
-            power = speaker.product.power();
-            note(Note::Power, (power == Power::On).into());
-            match power {
+        if speaker.product.power() != state {
+            state = speaker.product.power();
+            note(Note::Power, (state == Power::On).into());
+            match state {
                 Power::On => output.open(),
                 Power::Standby => {
                     screen.show(None);
@@ -377,7 +398,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
     }
 
     write_counters(speaker, &output, radio, idle, &mut written);
-    saved::store(speaker.product.phones());
+    keeper.finish(&speaker.product);
     screen.show(None);
     output.close();
     // What standby can switch off depends on the radio surviving this.
@@ -386,6 +407,12 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
     time::wait_ms(500);
     note(Note::AnswersWithoutMainPower, radio.answers().into());
     radio.stop();
+    end
+}
+
+struct Context {
+    screen: Screen,
+    end: End,
 }
 
 const PAINT: u32 = 0x5AC3_A53C;
@@ -438,11 +465,13 @@ extern "C" fn main() {
     cpu::enable_caches();
     cpu::full_speed();
     log::start();
-    let mut screen = Screen { lines: Sm1640::new(Leds::claim()), shown: None };
+    let mut context = Context { screen: Screen { lines: Sm1640::new(Leds::claim()), shown: None }, end: End::Restart };
+    let mut has_crashed = false;
     if interrupts.start() {
-        if let Some(crash) = rescue::guard(program, &mut screen, code()) {
+        if let Some(crash) = rescue::guard(program, &mut context, code()) {
             interrupts.stop();
             clean_up(&crash);
+            has_crashed = true;
         }
     } else {
         note(Note::NoTick, 0);
@@ -452,10 +481,17 @@ extern "C" fn main() {
     interrupts.stop();
     cpu::disable_caches();
     registers.restore();
+    if power::is_installed() {
+        match context.end {
+            _ if has_crashed => power::start_again(),
+            End::Off if !inputs::plugged_in() => power::off(),
+            _ => power::restart(),
+        }
+    }
     interrupts.give_back();
 }
 
-extern "C" fn program(screen: &mut Screen) {
+extern "C" fn program(context: &mut Context) {
     pins::set_main_power(true);
     pins::set_amplifier(false);
     for value in sound::state() {
@@ -466,7 +502,7 @@ extern "C" fn program(screen: &mut Screen) {
     }
     // SAFETY: called once.
     let (host, speaker, radio) = unsafe { (HOST.take(), SPEAKER.take(), RADIO.take()) };
-    run(host, speaker, radio, screen);
+    context.end = run(host, speaker, radio, &mut context.screen);
 }
 
 /// Tells what happened, silent and with the radio off. The tick is stopped. Not inlined:

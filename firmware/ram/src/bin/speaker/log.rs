@@ -62,6 +62,9 @@ pub enum Note {
     Crash,
     CrashPlace,
     CrashTrail,
+    /// The settings went to the flash: the number of their page.
+    Kept,
+    KeptFault,
     /// In bytes, never used.
     StackLeft,
     Ended,

@@ -15,14 +15,15 @@ from bumble.pairing import PairingConfig, PairingDelegate
 from bumble.transport.common import AsyncPipeSink
 from unicorn.arm_const import UC_ARM_REG_CPSR
 
-import speaker_log
+import image, speaker_log
 from bluetooth import BOX, PHONE, Radio, Trust
-from chip import PROCESSOR, STACK, START, Chip
+from chip import FROM_FLASH, ORIGIN, PROCESSOR, STACK, START, Chip
 
 ROOT = Path(__file__).parent.parent
 PROGRAM = ROOT / "firmware/target/speaker.bin"
 ENTRY = 0x804040
 LIMIT = 100  # seconds; a test takes about ten on a computer at rest
+SPARE = 0x803F80  # RAM that a program run from RAM does not use
 PATCH, PATCH_LENGTH, CONFIG, ADDRESS = 0xC6490, 19060, 0xC6450, 0x1C05F4
 
 
@@ -93,9 +94,14 @@ class Realtek:
         self.is_patched = True
 
 
-def make_chip(saved=b"", **options):
-    chip = Chip(PROGRAM.read_bytes(), ENTRY, ENTRY, make_flash(), **options)
-    chip.mu.mem_write(speaker_log.SAVED, saved)
+def make_chip(saved=b"", installed=False, flash=None, **options):
+    flash = bytearray(flash or make_flash())
+    ours = image.ours()
+    for address, block in ours.items() if installed else (): flash[address:address + len(block)] = block
+    chip = Chip(PROGRAM.read_bytes(), ENTRY, ENTRY, flash, **options)
+    chip.mu.mem_write(speaker_log.SAVED, saved.ljust(0x100, b"\0"))
+    if installed:  # as the loader leaves the RAM
+        chip.mu.mem_write(ORIGIN, FROM_FLASH + ours[image.START][image.LOAD:image.LOAD + 316])
     return chip
 
 
@@ -471,7 +477,7 @@ async def crash(world, instructions, cause):
     chip = world.chip
     await world.wait(300)
     while chip.pc & 1 or chip.mu.reg_read(UC_ARM_REG_CPSR) & 0x1F != 0x13: await world.wait(1)
-    place = chip.pc
+    chip.pc = place = SPARE
     chip.mu.mem_write(place, struct.pack(f"<{len(instructions)}I", *instructions))
     chip.mu.ctl_remove_cache(place, place + 4 * len(instructions))
     # Only the interrupts keep it going from there, which is quick to emulate.
@@ -496,6 +502,76 @@ async def test_a_program_that_hangs_gives_the_box_back(world):
     await crash(world, [0xEE070F90, 0xEAFFFFFD], 4)  # sleep; back to sleep
 
 
+def kept(flash):
+    """The settings pages that are whole, by number: {number: place}."""
+    pages = {}
+    for place in range(image.SETTINGS, image.END, 256):
+        page = flash[place:place + 256]
+        if page[:4] == b"AUR2": pages[int.from_bytes(page[4:8], "little")] = place
+    return pages
+
+
+async def test_installed_it_remembers_its_phone_and_its_settings(world):
+    connection = await world.connect()
+    await world.sees("Kept", 1)
+    ask = await home(world, connection)
+    await ask(0x08, 6)  # the volume, out of 16
+    await ask(0x45, 3)
+    await ask(0xE6, 1)
+    await world.sees("Kept", 2, 9_000)
+    volume = (await ask(0xE1))[5]
+    world.running.cancel()  # the plug is pulled
+    # The block is full, and the other one holds old pages.
+    flash, page = world.chip.flash, None
+    assert kept(flash) == {1: image.SETTINGS, 2: image.SETTINGS + 256}, kept(flash)
+    page = bytes(flash[image.SETTINGS + 256:image.SETTINGS + 512])
+    flash[image.SETTINGS:image.SETTINGS + 0x1000] = b"\0" * 15 * 256 + page
+    flash[image.SETTINGS + 0x1000:image.END] = b"\0" * 0x1000
+    again = World(installed=True, flash=flash)
+    try:
+        again.phone.keystore = world.phone.keystore
+        await again.start()
+        await again.sees("Connected")
+        await again.press(15)
+        await again.sees("Kept", 3, 9_000)
+        found = kept(again.chip.flash)
+        assert found == {2: image.SETTINGS + 15 * 256, 3: image.SETTINGS + 0x1000}, found
+        page = again.chip.flash[found[3]:found[3] + 256]
+        assert list(page[8:12]) == [volume + 8, 1, 3, 7], list(page[8:13])
+        assert [c for _, c, _ in again.chip.flash_changes] == [0x20, 2]
+    finally: again.running.cancel()
+    assert not again.chip.errors, again.chip.errors
+
+
+async def test_installed_its_end_is_a_restart(world):
+    world.chip.held |= {0, 15}
+    await asyncio.wait([world.running])
+    assert world.chip.ended == "restart", world.chip.ended
+
+
+async def test_installed_an_empty_battery_switches_it_off(world):
+    world.chip.is_plugged, world.chip.battery_mv = False, 3400
+    await asyncio.wait([world.running])
+    assert world.chip.ended == "off" and world.chip.now > 8e6, (world.chip.ended, world.chip.now)
+    assert not world.chip.is_lit() and not world.chip.pin(41) and not world.chip.pin(34) and not world.chip.pin(7)
+
+
+async def test_installed_a_crash_starts_it_again(world):
+    chip = world.chip
+    for start in range(1, 5):
+        if start > 1: await world.sees("HostReady", ms=9_000)
+        await world.wait(200)
+        # As a bad instruction in the code, which the next start replaces.
+        while chip.pc & 1 or chip.mu.reg_read(UC_ARM_REG_CPSR) & 0x1F != 0x13: await world.wait(1)
+        place = chip.pc
+        chip.mu.mem_write(place, struct.pack("<I", 0xE7F000F0))
+        chip.mu.ctl_remove_cache(place, place + 4)
+        while not chip.finished and any(n == "HostReady" for _, n, _ in world.log()): await asyncio.sleep(0)
+        assert chip.finished == (start == 4), start
+    assert chip.ended == "restart", "three new starts, no more"
+
+
+for name in [name for name in globals() if name.startswith("test_installed_")]: globals()[name].options = {"installed": True}
 test_without_an_answer_from_the_radio.before = lambda world: setattr(world.realtek, "speed", 9600)
 test_without_an_answer_from_the_flash.before = lambda world: None
 test_without_an_answer_from_the_flash.options = {"flash_is_silent": True}
@@ -513,6 +589,7 @@ async def attempt(name, test):
         assert not world.chip.errors, "\n".join(world.chip.errors)
         check_quiet_switching(world.chip)
         # The program paints what lies between its memory and its stack.
+        if world.chip.ended: print(f"ok   {name} ({world.chip.ended}, {world.chip.now / 1e6:.1f} s in {time.time() - begin:.1f} s)"); return 0
         memory = bytes(world.chip.mu.mem_read(ENTRY, STACK - ENTRY))
         free = next(re.finditer(rb"(?:\x3C\xA5\xC3\x5A){8,}", memory))
         spare = min(free.end(), world.chip.deepest - ENTRY) - free.start()
@@ -539,7 +616,7 @@ def run_all(part):
         print(done.stdout, end="", flush=True)
         return done.returncode
     names = [name[5:] for name in globals() if name.startswith("test_") and part in name]
-    with ThreadPoolExecutor(3) as pool: sys.exit(any(list(pool.map(run, names))))
+    with ThreadPoolExecutor(4) as pool: sys.exit(any(list(pool.map(run, names))))
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ use display::{Canvas, Color, SIZE};
 use sensors::{BUTTONS, Debounce, Key, battery_level};
 
 use crate::control::{self, Command, Deframer, Message, Time, View, code};
+use crate::kept::Settings;
 use crate::phones::Phones;
 use crate::press::{Press, Presses};
 use crate::scenes::{self, Levels, Scenery};
@@ -41,6 +42,15 @@ pub const FULL_VOLUME: u8 = 127;
 const VOLUME_STEP: u8 = 8;
 /// The original application counts from 0 to 16.
 const APPLICATION_STEPS: u32 = 16;
+
+/// A kept volume never starts louder than this.
+const LOUDEST_START: u8 = 64;
+
+/// On battery only: a standby this long ends in a real power off, which spares it.
+const STANDBY_TIME: u32 = 15 * 60_000;
+/// Under this for ten measures in a row the battery is empty, as the original has it.
+const EMPTY_MV: u32 = 3_500;
+const EMPTY_MEASURES: u8 = 10;
 
 const PAIRING_TIME: u32 = 180_000;
 const NOTICE_TIME: u32 = 1_500;
@@ -119,6 +129,8 @@ pub struct Product {
     celsius: Option<i32>,
     battery: u32,
     is_plugged: bool,
+    empty_measures: u8,
+    standby_since: u32,
     debounce: Debounce,
     presses: Presses<{ BUTTONS.len() }>,
     deframers: [Deframer; LINKS],
@@ -155,6 +167,8 @@ impl Product {
             celsius: None,
             battery: 0,
             is_plugged: true,
+            empty_measures: 0,
+            standby_since: 0,
             debounce: Debounce::new(),
             presses: Presses::new(),
             deframers: [const { Deframer::new() }; LINKS],
@@ -188,6 +202,27 @@ impl Product {
     /// The phones kept from last time, before the radio starts.
     pub fn set_phones(&mut self, phones: Phones) {
         self.phones = phones;
+    }
+
+    pub fn settings(&self) -> Settings {
+        let Self { volume, view, brightness, lamp, .. } = *self;
+        // The sound that the home tunes is not kept: its filters are not.
+        Settings { volume, sound: u8::from(self.sound == 1), view, brightness, lamp }
+    }
+
+    pub fn set_settings(&mut self, settings: Settings) {
+        self.volume = settings.volume.min(LOUDEST_START);
+        self.sound = settings.sound.min(1);
+        self.view = settings.view;
+        self.brightness = settings.brightness.clamp(1, 7);
+        self.lamp = settings.lamp;
+    }
+
+    /// Whether the power has to go off for good, to spare the battery.
+    pub fn is_worn_out(&self) -> bool {
+        let is_forgotten =
+            self.power == Power::Standby && self.now.wrapping_sub(self.standby_since) > STANDBY_TIME;
+        !self.is_plugged && (is_forgotten || self.empty_measures >= EMPTY_MEASURES)
     }
 
     pub fn is_pairing(&self) -> bool {
@@ -233,6 +268,7 @@ impl Product {
         match power {
             Power::On => self.call_phones(),
             Power::Standby => {
+                self.standby_since = self.now;
                 for i in 0..LINKS {
                     let peer = self.peers[i];
                     let link = LinkId(i as u8);
@@ -294,7 +330,12 @@ impl Product {
     pub fn sensors(&mut self, celsius: i32, battery_mv: u32, is_plugged: bool) {
         self.celsius = Some(celsius);
         self.battery = battery_level(battery_mv);
+        if self.is_plugged != is_plugged {
+            self.standby_since = self.now;
+        }
         self.is_plugged = is_plugged;
+        let is_empty = !is_plugged && battery_mv < EMPTY_MV;
+        self.empty_measures = if is_empty { self.empty_measures.saturating_add(1) } else { 0 };
     }
 
     pub fn key(&self, address: Address) -> Option<LinkKey> {

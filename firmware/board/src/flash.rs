@@ -1,4 +1,4 @@
-//! The flash chip, read only: no command that writes or erases exists here.
+//! The flash chip. Only the two blocks kept for the settings can be written.
 
 use crate::pins::PINMUX_A;
 use crate::registers::{clear, modify, read, set, write};
@@ -14,6 +14,17 @@ const RECEIVE: usize = 0x4A_001C;
 
 const DONE: u32 = 1 << 8;
 const READ: u8 = 0x03;
+const WRITE_PAGE: u8 = 0x02;
+const READ_STATUS: u8 = 0x05;
+const ALLOW_WRITE: u8 = 0x06;
+const ERASE_BLOCK: u8 = 0x20;
+const IS_BUSY: u32 = 1;
+const IS_ALLOWED: u32 = 1 << 1;
+
+/// Where the settings are, at the end of our place in the flash: see `tools/image.py`.
+pub const SETTINGS: core::ops::Range<u32> = 0x1F_E000..0x20_0000;
+pub const BLOCK: u32 = 0x1000;
+pub const PAGE: usize = 256;
 
 /// What the original boot code starts with, and where.
 const TAG: [u8; 8] = *b"SUPERNNC";
@@ -77,21 +88,85 @@ impl Flash {
 
     /// The same register sequence as `tools/flash_reader.c`, which read the whole chip twice.
     pub fn read(&self, address: u32, out: &mut [u8]) -> Result<(), Silent> {
+        self.select();
+        let result = self.exchange(address, out);
+        self.release();
+        result
+    }
+
+    /// Writes a page that was erased, in less than 3 ms.
+    pub fn write_page(&self, address: u32, page: &[u8; PAGE]) -> Result<(), Silent> {
+        self.change(WRITE_PAGE, address, page, 10)
+    }
+
+    /// Erases a block of 4 KB. This can take 0.3 s: not while music plays.
+    pub fn erase(&self, address: u32) -> Result<(), Silent> {
+        self.change(ERASE_BLOCK, address, &[], 1_000)
+    }
+
+    fn change(&self, command: u8, address: u32, data: &[u8], most_ms: u32) -> Result<(), Silent> {
+        if !SETTINGS.contains(&address) {
+            return Err(Silent);
+        }
+        self.command(&[ALLOW_WRITE])?;
+        if self.status()? & IS_ALLOWED == 0 {
+            return Err(Silent);
+        }
+        let [_, high, middle, low] = address.to_be_bytes();
+        self.select();
+        let result = self.send(&[command, high, middle, low]).and_then(|()| self.send(data));
+        self.release();
+        result?;
+        let start = Stopwatch::start();
+        while self.status()? & IS_BUSY != 0 {
+            if start.microseconds() > most_ms * 1_000 {
+                return Err(Silent);
+            }
+        }
+        Ok(())
+    }
+
+    fn command(&self, bytes: &[u8]) -> Result<(), Silent> {
+        self.select();
+        let result = self.send(bytes);
+        self.release();
+        result
+    }
+
+    fn status(&self) -> Result<u32, Silent> {
+        self.select();
+        let mut status = [0; 1];
+        let result = self.send(&[READ_STATUS]).and_then(|()| self.receive(&mut status));
+        self.release();
+        result.map(|()| status[0].into())
+    }
+
+    fn select(&self) {
         pause(self.pause);
         set(CONTROL, control::SELECT | control::SEND);
-        let result = self.exchange(address, out);
+    }
+
+    fn release(&self) {
         clear(CONTROL, control::SELECT);
         set(CONTROL, control::SEND);
-        result
+    }
+
+    fn send(&self, bytes: &[u8]) -> Result<(), Silent> {
+        for byte in bytes {
+            write(COUNT, 1);
+            write(SEND, (*byte).into());
+            self.wait()?;
+        }
+        Ok(())
     }
 
     fn exchange(&self, address: u32, out: &mut [u8]) -> Result<(), Silent> {
         let [_, high, middle, low] = address.to_be_bytes();
-        for byte in [READ, high, middle, low] {
-            write(COUNT, 1);
-            write(SEND, byte.into());
-            self.wait()?;
-        }
+        self.send(&[READ, high, middle, low])?;
+        self.receive(out)
+    }
+
+    fn receive(&self, out: &mut [u8]) -> Result<(), Silent> {
         clear(CONTROL, control::SEND);
         for part in out.chunks_mut(4) {
             set(CONTROL, control::RECEIVE);
