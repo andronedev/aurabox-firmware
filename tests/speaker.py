@@ -42,6 +42,7 @@ class Realtek:
     def __init__(self, chip, forward):
         self.chip, self.forward, self.buffer = chip, forward, b""
         self.speed, self.pieces, self.is_patched, self.noise = 115200, [], False, 0
+        self.reset_until = None
         chip.radio = self.receive
 
     def receive(self, data, baud):
@@ -63,7 +64,7 @@ class Realtek:
     def packet(self, packet):
         opcode = packet[1:3]
         if self.is_patched: self.forward(packet)
-        elif opcode == b"\x03\x0c": self.answer(opcode, b"\0")
+        elif opcode == b"\x03\x0c": self.reset_until = self.chip.now + 65_000  # about what the box showed
         elif opcode == b"\x01\x10": self.answer(opcode, bytes([0, 6, 0x11, 0x22, 6, 0x5D, 0, 0x61, 0x87]))
         elif opcode == b"\x17\xfc":
             self.answer(opcode, b"\0")
@@ -76,6 +77,14 @@ class Realtek:
             self.answer(opcode, bytes([0, index]))
             if index & 0x80: self.check()
         else: self.chip.wrong(f"command {opcode.hex()} before the patch")
+
+    def tick(self):
+        if not self.chip.pin(7):  # held in reset
+            self.pieces, self.is_patched, self.reset_until, self.buffer = [], False, None, b""
+            if self.speed == 921600: self.speed = 115200
+        if self.reset_until and self.chip.now >= self.reset_until:
+            self.reset_until = None
+            self.answer(b"\x03\x0c", b"\0")
 
     def check(self):
         sent, flash = b"".join(self.pieces), self.chip.flash
@@ -117,6 +126,7 @@ class World:
     async def run(self):
         while not self.chip.finished and len(self.chip.errors) < 10:
             self.chip.run(1_000)
+            self.realtek.tick()
             await asyncio.sleep(0)
 
     async def wait(self, ms):
@@ -307,6 +317,10 @@ async def test_music_at_48_khz(world):
     await test_music_from_a_new_phone(world, 48000)
 
 
+async def test_music_with_the_slower_clock(world):
+    await test_music_from_a_new_phone(world, 48000)
+
+
 async def test_music_in_aac(world):
     await test_music_from_a_new_phone(world, 44100, encode_aac)
 
@@ -411,13 +425,21 @@ async def test_it_ends_and_knows_its_phone_next_time(world):
 
 async def test_without_an_answer_from_the_radio(world):
     world.realtek.speed = 9600  # as good as dead
-    await world.sees("RadioFault", 0, 9_000)
+    await world.sees("RadioFault", 0, 9_000, times=2)
     picture = world.chip.scenes[-1][1]
     assert "R" in picture, picture
     await world.wait(3_000)
     await world.press(2)
     await world.press(20)
     assert world.chip.is_lit() and world.sound(), "the rest works"
+
+
+async def test_without_an_answer_from_the_flash(world):
+    await world.sees("RadioFault", 1, 9_000, times=2)
+    assert "R" in world.chip.scenes[-1][1], "a red digit"
+    await world.wait(3_000)
+    values = await world.end()
+    assert values["FlashTries"] == 6 and values.get("BlocksMissing", 0) < 5, values
 
 
 async def crash(world, instructions, cause):
@@ -451,6 +473,9 @@ async def test_a_program_that_hangs_gives_the_box_back(world):
 
 
 test_without_an_answer_from_the_radio.before = lambda world: setattr(world.realtek, "speed", 9600)
+test_without_an_answer_from_the_flash.before = lambda world: None
+test_without_an_answer_from_the_flash.options = {"flash_is_silent": True}
+test_music_with_the_slower_clock.options = {"converter_mhz": 120}
 test_music_at_48_khz.options = {"empty_word": True}
 test_standby_and_music_wakes_it.options = {"microphone_on": True}
 
@@ -465,7 +490,7 @@ async def attempt(name, test):
         check_quiet_switching(world.chip)
         # The program paints what lies between its memory and its stack.
         memory = bytes(world.chip.mu.mem_read(ENTRY, STACK - ENTRY))
-        free = max(re.finditer(rb"(?:\x3C\xA5\xC3\x5A)+", memory), key=lambda run: len(run[0]))
+        free = next(re.finditer(rb"(?:\x3C\xA5\xC3\x5A){8,}", memory))
         spare = min(free.end(), world.chip.deepest - ENTRY) - free.start()
         assert spare > 600, f"only {spare} bytes of the stack are left"
         print(f"ok   {name} ({world.chip.now / 1e6:.1f} s in {time.time() - begin:.1f} s, {spare} bytes of stack left)")

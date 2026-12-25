@@ -75,7 +75,8 @@ class Leds:
 
 
 class Chip:
-    def __init__(self, program, address, entry, flash=None, microphone_on=False, empty_word=False):
+    def __init__(self, program, address, entry, flash=None, microphone_on=False, empty_word=False,
+                 converter_mhz=240, flash_is_silent=False):
         self.now, self.errors, self.regs, self.finished = 0.0, [], dict(START), False
         self.regs.update({a: 0 for a in PLAIN})
         if microphone_on:  # what a program that recorded would leave
@@ -86,6 +87,9 @@ class Chip:
         self.stopwatch, self.polls = 0.0, 0
         self.leds, self.scenes, self.last_lit = [Leds() for _ in CLOCK], [], None
         self.flash, self.flash_command = flash or b"", []
+        self.flash_listens = False  # the box lost the first command after its start
+        self.flash_is_silent = flash_is_silent
+        self.converter_mhz = converter_mhz  # 240 is what the box showed, 120 what the original's formula gives
         # The radio port. `radio` takes what is sent; `to_box` waits to be received.
         self.radio = lambda data, speed: None
         self.sending_until, self.sent, self.to_box = 0.0, b"", deque()
@@ -150,10 +154,13 @@ class Chip:
         elif address == UART_COUNTS: self.arrive(); v = self.words << 13 | self.rest << 23
         elif address == FLASH_STATUS: v = 0x100
         elif address == FLASH_RECEIVE:
-            start = int.from_bytes(bytes(self.flash_command[1:4]), "big")
-            if self.flash_command[:1] != [3]: self.wrong(f"flash command {self.flash_command}")
-            v = int.from_bytes(self.flash[start:start + 4].ljust(4, b"\xff"), "little")
-            self.flash_command[1:4] = (start + 4).to_bytes(3, "big")
+            if not self.flash_listens: v = 0
+            elif self.flash_command[:1] == [0x9F]: v = 0x1640C8
+            else:
+                start = int.from_bytes(bytes(self.flash_command[1:4]), "big")
+                if self.flash_command[:1] != [3]: self.wrong(f"flash command {self.flash_command}")
+                v = int.from_bytes(self.flash[start:start + 4].ljust(4, b"\xff"), "little")
+                self.flash_command[1:4] = (start + 4).to_bytes(3, "big")
         elif address == DIVIDER: v = regs[DIVIDER] & ~0x100
         elif address in regs: v = regs[address]
         else: self.wrong(f"read of {address:#x}"); v = 0
@@ -184,7 +191,9 @@ class Chip:
         elif address == UART_STATUS:
             self.regs[address] = old & ~(value & 0x4000000E) & ~0x10000 | value & 0xFFFFFFF0 & ~0x40010000 | old & 0x4000000E & ~value
             if value & 0x10000: self.send(value >> 4 & 0xFFF)
-        elif address == FLASH and not value & 0x20: self.flash_command = []
+        elif address == FLASH and not value & 0x20:
+            if self.flash_command: self.flash_listens = not self.flash_is_silent
+            self.flash_command = []
         elif address == FLASH_SEND:
             self.flash_command.append(value & 0xFF)
             if self.flash_command[0] not in (3, 0x9F): self.wrong(f"flash command {self.flash_command[0]:#x}")
@@ -360,7 +369,7 @@ class Chip:
 
     def rate(self):
         over = (256, 272, 264, 248, 240, 136, 128, 120)[self.regs[CONVERTER] >> 14 & 7]
-        return 120e6 / over / ((self.regs[CLOCKS] >> 13 & 0xFF) + 1)
+        return self.converter_mhz * 1e6 / over / ((self.regs[CLOCKS] >> 13 & 0xFF) + 1)
 
     def on_sound_write(self, uc, access, address, size, value, _):
         if address & 0x3F == 0x3C:

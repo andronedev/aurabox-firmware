@@ -1,6 +1,12 @@
 # The speaker program
 
-The whole firmware, run from RAM over USB: nothing is written to the flash. Tested in an emulated box ([`tests/speaker.py`](../tests/speaker.py)), **never yet on the real one**.
+The whole firmware, run from RAM over USB: nothing is written to the flash. Tested in an emulated box ([`tests/speaker.py`](../tests/speaker.py)).
+
+## On the real box
+
+| Run | Works | Does not |
+|---|---|---|
+| 2026-12-25, first | screen, buttons, battery, temperature, converter opened and closed, radio reset and its version (RTL8761A, Bluetooth 4.0), end | patch of the radio not read: [first flash command lost](usb-boot.md); converter [twice as fast](audio.md) as thought. Both fixed since, **not yet tried again** |
 
 ## What it does
 
@@ -34,8 +40,8 @@ In standby any button wakes the box, and so do the home and music that starts.
 
 | Digit | Meaning |
 |---|---|
-| 1 | the radio does not answer |
-| 2 | its patch is not where expected in the flash |
+| 1 | the radio does not answer, after two tries |
+| 2 | the flash is silent, or the radio's patch is not where expected |
 | 4 | the sound converter did not open |
 | 5 | it crashed or hung, and gives the box back |
 
@@ -87,7 +93,7 @@ It is nearly full: `build.sh` prints the sizes, and the log ends with the bytes 
 | Processor, music | 60 % in SBC, 66 % in AAC at 48 kHz, counting two cycles per instruction |
 | Processor, standby | 0.5 % |
 | Pure 1 kHz note | everything else 58 to 61 dB below, at half volume |
-| Stack never used | 1.4 KB in AAC, 2.6 KB in SBC |
+| Stack never used | 1.9 KB in AAC, 3.1 KB in SBC |
 
 The emulator follows what these pages say of the chip. It proves the program, not the pages.
 

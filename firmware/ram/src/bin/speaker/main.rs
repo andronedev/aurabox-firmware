@@ -133,7 +133,10 @@ struct Screen {
     shown: Option<(Canvas, u8)>,
 }
 
+// Pictures take hundreds of bytes: the functions that make them are not inlined into the
+// main loop, which stays on the stack under everything else.
 impl Screen {
+    #[inline(never)]
     fn show(&mut self, picture: Option<(Canvas, u8)>) {
         if picture == self.shown {
             return;
@@ -153,6 +156,7 @@ impl Screen {
     }
 
     /// A number for what went wrong.
+    #[inline(never)]
     fn show_number(&mut self, number: usize) {
         let mut canvas = Canvas::from_fn(|_, _| Color::Black);
         canvas.draw_digit(3, 2, number, Color::Red);
@@ -165,9 +169,16 @@ impl Screen {
     }
 
     /// Dots while the radio starts.
+    #[inline(never)]
     fn show_start(&mut self) {
         self.show(Some((Canvas::from_fn(|x, y| if y == 4 && x % 3 == 1 { Color::Blue } else { Color::Black }), 7)));
     }
+}
+
+#[inline(never)]
+fn draw(speaker: &mut Speaker, screen: &mut Screen) {
+    let levels = if speaker.heard.is_some() { speaker.player.levels() } else { SILENCE };
+    screen.show(speaker.product.picture(&levels));
 }
 
 fn is_due(now: u32, due: &mut u32, period: u32) -> bool {
@@ -178,6 +189,7 @@ fn is_due(now: u32, due: &mut u32, period: u32) -> bool {
     is_due
 }
 
+/// Tries twice, then shows what went wrong.
 fn start_radio(
     radio: &mut Radio,
     host: &mut Host,
@@ -185,12 +197,36 @@ fn start_radio(
     output: &mut Output,
     player: &mut Player,
 ) -> bool {
-    let mut seen = radio::Start::default();
-    let result = radio.start(&mut seen, &mut || output.fill(player));
+    for is_last in [false, true] {
+        let mut seen = radio::Start::default();
+        let result = radio.start(&mut seen, &mut || output.fill(player));
+        note_start(radio, &seen);
+        let Err(fault) = result else {
+            note(Note::RadioStarted, seen.milliseconds);
+            host.start(time::now());
+            return true;
+        };
+        note(Note::RadioFault, fault as u32);
+        if is_last {
+            screen.show_number(1 + fault as usize);
+            time::wait_until(3_000, || {
+                output.fill(player);
+                false
+            });
+        }
+    }
+    false
+}
+
+fn note_start(radio: &Radio, seen: &radio::Start) {
     for word in seen.version.chunks(4) {
         note(Note::RadioVersion, word.iter().fold(0, |sum, byte| sum << 8 | u32::from(*byte)));
     }
     note(Note::RadioSpeed, seen.speed_answered.into());
+    note(Note::FlashTries, seen.flash.count);
+    if seen.flash.count != 1 {
+        note(Note::FlashWrong, seen.flash.wrong);
+    }
     note(Note::RadioPatch, seen.pieces.into());
     if let Some((piece, status)) = seen.refused {
         note(Note::RadioRefused, u32::from(piece) << 8 | u32::from(status));
@@ -198,21 +234,10 @@ fn start_radio(
     for value in radio.port() {
         note(Note::RadioPort, value);
     }
-    match result {
-        Ok(()) => {
-            note(Note::RadioStarted, seen.milliseconds);
-            host.start(time::now());
-            true
-        }
-        Err(fault) => {
-            note(Note::RadioFault, fault as u32);
-            screen.show_fault(1 + fault as usize);
-            false
-        }
-    }
 }
 
 /// Writes the counters that have changed since `last`.
+#[inline(never)]
 fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32, last: &mut [u32; 12]) {
     let counters = speaker.player.counters();
     let (_, blocks) = output.counters();
@@ -239,7 +264,9 @@ fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32, 
     }
 }
 
-fn act(action: Action, host: &mut Host, speaker: &mut Speaker) {
+#[inline(never)]
+fn act(host: &mut Host, speaker: &mut Speaker) -> bool {
+    let Some(action) = speaker.product.next_action() else { return false };
     match action {
         Action::OpenTo { known, new } => host.open_to(known, new),
         Action::Connect(address) => {
@@ -254,11 +281,12 @@ fn act(action: Action, host: &mut Host, speaker: &mut Speaker) {
         Action::SendHome(link, message) => _ = host.send_home(link, message.as_bytes()),
         Action::Save => saved::store(speaker.product.phones()),
     }
+    true
 }
 
 fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut Screen) {
     let mut output = Output::new();
-    speaker.product.set_phones(saved::load());
+    saved::load(&mut speaker.product);
     screen.show_start();
     output.open();
     if output.is_broken() {
@@ -302,9 +330,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
             let celsius = (celsius_tenths(inputs::thermistor_mv()) + 5) / 10;
             speaker.product.sensors(celsius, inputs::battery_mv(), inputs::plugged_in());
         }
-        while let Some(action) = speaker.product.next_action() {
-            act(action, host, speaker);
-        }
+        while act(host, speaker) {}
         speaker.follow();
 
         if speaker.product.power() != power {
@@ -333,8 +359,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
         }
 
         if is_due(now, &mut picture_due, PICTURE_PERIOD) {
-            let levels = if speaker.heard.is_some() { speaker.player.levels() } else { SILENCE };
-            screen.show(speaker.product.picture(&levels));
+            draw(speaker, screen);
         }
         if is_due(now, &mut counters_due, COUNTERS_PERIOD) {
             write_counters(speaker, &output, radio, idle, &mut written);

@@ -85,6 +85,22 @@ Clock formulas (P 0x8B6944, 0x8B04CA, 0x8B0614):
 
 The 120 MHz lines come from running the original code; the 114 MHz lines from the same formula.
 
+**On the box the converter runs twice as fast as this formula says** (2026-12-25, USB boot, settings of the 120 MHz lines). Three measures agree with a clock of 240 MHz and not with 120:
+
+| | Box | Emulator, 120 MHz | Emulator, 240 MHz |
+|---|---|---|---|
+| Opening ramps | 0.14 s | 0.18 s | 0.15 s |
+| Closing ramps | 0.15 s | 0.18 s | 0.15 s |
+| Blocks missing while the radio starts | 237 | 8150 | 261 |
+
+Why is unknown. So `board::sound` measures: at opening, amplifier off, it counts the blocks taken in 20 ms at the lowest rate (20 with 120 MHz, 40 with 240; `SoundOpened` in the log), then takes one of these:
+
+| Wanted | 120 MHz: osr, div | 240 MHz: osr, div | Real rate at 240 |
+|---|---|---|---|
+| 44100 | 272, 10 | 272, 20 | 44117.6 |
+| 48000 | 248, 10 | 128, 39 | 48076.9 |
+| 16000 (ramps) | 136, 55 | 272, 55 | 16042.8 |
+
 ## 3. Play a quiet 440 Hz tone, then shut down
 
 CPU interrupts off, caches as USB boot leaves them. `|=`, `&= ~` are separate read-modify-write accesses, in this order. **Put a timeout on every wait** (mine).
@@ -339,7 +355,7 @@ v = 0x400004; v [5:0] = 12; v [30:27] = 1; v [20:17] = 0; v |= 0x1000; write; wa
 
 | Unknown | How to find out |
 |---|---|
-| Everything on the real box: no sequence was tried | tone of section 3, amplifier **off** first, reading back registers |
+| How it sounds: the converter opened on the real box, nobody has heard it yet | the two notes at the start, then music |
 | Register values at the start in USB boot | read them before the first write |
 | Whether count() falls at the right speed | 0x410010 after a push: one block per 363 us at 44.1 kHz |
 | 0x410000 bit 17, other bits of 0x480000 / 0x480004 | copy the original |

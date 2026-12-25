@@ -1,0 +1,4 @@
+bumble
+capstone
+pyusb
+unicorn

@@ -370,6 +370,7 @@ impl Host {
     }
 
     /// To call regularly, with a clock in milliseconds.
+    #[inline(never)]
     pub fn tick(&mut self, now: u32, app: &mut impl App) {
         self.now = now;
         if let Some((_, since)) = self.waiting
@@ -407,6 +408,8 @@ impl Host {
         }
     }
 
+    /// Not inlined, as `join`: a new link takes a kilobyte of the stack.
+    #[inline(never)]
     fn radio(&mut self, event: u8, mut reader: Reader<'_>, app: &mut impl App) -> Option<()> {
         match event {
             event::COMMAND_COMPLETE => {
@@ -632,9 +635,6 @@ impl Host {
         Some(())
     }
 
-    /// Puts the pieces of a packet back together. Not inlined: the caller would keep room
-    /// for a whole packet on its stack.
-    #[inline(never)]
     fn data(&mut self, mut reader: Reader<'_>, app: &mut impl App) -> Option<()> {
         const CONTINUES: u16 = 0b01;
         let (header, _length) = (reader.le16()?, reader.le16()?);
@@ -652,6 +652,14 @@ impl Host {
                 return Some(());
             }
         }
+        self.join(i, piece, app)
+    }
+
+    /// Puts the pieces of a packet back together. Not inlined: the caller would keep room
+    /// for a whole packet on its stack.
+    #[inline(never)]
+    fn join(&mut self, i: usize, piece: &[u8], app: &mut impl App) -> Option<()> {
+        let link = &mut self.links[i];
         let end = link.received_length + piece.len();
         let Some(room) = link.received.get_mut(link.received_length..end) else {
             link.received_length = 0;

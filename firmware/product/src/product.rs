@@ -70,13 +70,34 @@ struct Pictures {
     since: u32,
 }
 
+impl Pictures {
+    const fn new() -> Self {
+        Self { frames: [const { None }; FRAMES], delay: 1, since: 0 }
+    }
+
+    fn is_shown(&self) -> bool {
+        self.frames.iter().any(Option::is_some)
+    }
+
+    /// In place: they take a large part of the stack.
+    fn clear(&mut self) {
+        self.frames.fill(None);
+    }
+
+    fn now(&self, now: u32) -> Option<Canvas> {
+        let count = self.frames.iter().take_while(|frame| frame.is_some()).count().max(1);
+        let step = now.wrapping_sub(self.since) / self.delay;
+        self.frames[step as usize % count].clone()
+    }
+}
+
 pub struct Product {
     power: Power,
     now: u32,
     volume: u8,
     view: View,
     /// Pictures drawn by the application or the home, shown instead of the view.
-    pictures: Option<Pictures>,
+    pictures: Pictures,
     lamp: Color,
     brightness: u8,
     overlay: Option<(Overlay, u32)>,
@@ -112,7 +133,7 @@ impl Product {
             now: 0,
             volume: 48,
             view: View::Clock,
-            pictures: None,
+            pictures: Pictures::new(),
             lamp: Color::White,
             brightness: 7,
             overlay: None,
@@ -390,17 +411,17 @@ impl Product {
             Command::ShowFrame { index, delay, picture } => self.show_picture(index, delay, picture),
             Command::SetView(view) => {
                 self.view = view;
-                self.pictures = None;
+                self.pictures.clear();
             }
             Command::GetView => {
                 const PICTURES: u8 = 0x0A;
                 let view = View::ALL.iter().position(|view| *view == self.view).unwrap_or(0) as u8;
-                answer(&[if self.pictures.is_some() { PICTURES } else { view }]);
+                answer(&[if self.pictures.is_shown() { PICTURES } else { view }]);
             }
             Command::SetLamp(color) => {
                 self.lamp = color;
                 self.view = View::Lamp;
-                self.pictures = None;
+                self.pictures.clear();
             }
             Command::SetPower(on) => self.set_power(if on { Power::On } else { Power::Standby }),
             Command::GetState => answer(&self.state()),
@@ -502,7 +523,8 @@ impl Product {
     fn next_view(&mut self) {
         const CYCLE: [View; 6] =
             [View::Clock, View::Temperature, View::Music, View::Rainbow, View::Party, View::Lamp];
-        let was_picture = self.pictures.take().is_some();
+        let was_picture = self.pictures.is_shown();
+        self.pictures.clear();
         let i = CYCLE.iter().position(|view| *view == self.view).unwrap_or(CYCLE.len() - 1);
         if !was_picture {
             self.view = CYCLE[(i + 1) % CYCLE.len()];
@@ -511,18 +533,14 @@ impl Product {
 
     fn show_picture(&mut self, index: u8, delay: u8, picture: Canvas) {
         const UNIT: u32 = 100;
-        let now = self.now;
-        let pictures = self.pictures.get_or_insert_with(|| Pictures {
-            frames: [const { None }; FRAMES],
-            delay: UNIT,
-            since: now,
-        });
         if index == 0 {
-            pictures.frames = [const { None }; FRAMES];
-            pictures.since = now;
+            self.pictures.clear();
         }
-        pictures.delay = u32::from(delay).max(1) * UNIT;
-        if let Some(frame) = pictures.frames.get_mut(usize::from(index)) {
+        if !self.pictures.is_shown() {
+            self.pictures.since = self.now;
+        }
+        self.pictures.delay = u32::from(delay).max(1) * UNIT;
+        if let Some(frame) = self.pictures.frames.get_mut(usize::from(index)) {
             *frame = Some(picture);
         }
     }
@@ -569,7 +587,7 @@ impl Product {
             Some((Overlay::Battery, _)) => scenes::battery(self.battery, self.is_plugged),
             Some((Overlay::Paired, _)) => scenes::paired(),
             None if self.is_pairing() => scenes::pairing(self.now),
-            None => match self.moving_picture() {
+            None => match self.pictures.now(self.now) {
                 Some(picture) => picture,
                 None => {
                     let scenery = Scenery {
@@ -584,13 +602,6 @@ impl Product {
             },
         };
         Some((picture, self.brightness))
-    }
-
-    fn moving_picture(&self) -> Option<Canvas> {
-        let pictures = self.pictures.as_ref()?;
-        let count = pictures.frames.iter().take_while(|frame| frame.is_some()).count().max(1);
-        let step = self.now.wrapping_sub(pictures.since) / pictures.delay;
-        pictures.frames[step as usize % count].clone()
     }
 }
 

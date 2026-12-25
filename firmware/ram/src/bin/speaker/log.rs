@@ -14,10 +14,14 @@ pub enum Note {
     RadioPort,
     RadioVersion,
     RadioSpeed,
+    /// Times the flash was asked before it answered well, and its last wrong answer.
+    FlashTries,
+    FlashWrong,
     RadioPatch,
     RadioRefused,
     RadioStarted,
     RadioFault,
+    /// Blocks taken in 20 ms: 20 with a clock of 120 MHz, 40 with 240.
     SoundOpened,
     SoundFault,
     SoundClosed,

@@ -37,7 +37,7 @@ impl Output {
         }
         match Sound::open() {
             Ok(sound) => {
-                note(Note::SoundOpened, 0);
+                note(Note::SoundOpened, sound.speed());
                 self.sound = Some(sound);
                 self.rate = Rate::Cd;
             }

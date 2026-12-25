@@ -12,7 +12,7 @@ Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker 
 | Full flash backup | done, two identical reads |
 | Restore test with the original firmware | next |
 | Custom firmware in Rust, on the box | runs from RAM: screen, buttons, battery and temperature work |
-| Speaker: phones, SBC and AAC, standby, the home's commands | complete in the emulated box, next on the real one |
+| Speaker: phones, SBC and AAC, standby, the home's commands | complete in the emulated box; on the real one it starts and ends well, the radio is next |
 
 ## Rules
 
@@ -44,6 +44,9 @@ The tools that talk to the box need pyusb and libusb, and administrator rights o
 | `tools/run_ram.py` | runs a Rust program from RAM: `screen`, `inputs` or `speaker` |
 | `firmware/build.sh` | tests and builds the Rust firmware |
 | `tools/build.sh` | rebuilds `flash_reader.bin`, the RAM program of the backup |
+| `tools/disassemble.py`, `tools/stack_frames.py` | read a program: its instructions, and the functions that take the most stack |
 | `tests/test_backup.py`, `tests/test_run.py` | run the tools against a simulated box |
 | `tests/emulate.py`, `tests/speaker.py` | run the real programs in an emulated chip, with a simulated phone (unicorn, bumble, ffmpeg) |
-| `tests/bluetooth.py` | runs the Bluetooth host against Bumble |
+| `tests/bluetooth.py` | runs the Bluetooth host against Bumble, after `cargo build -p bluetooth --example speaker` in `firmware/` |
+
+The tests have their own Python: `python3 -m venv .venv && .venv/bin/pip install -r tests/requirements.txt`, then `.venv/bin/python tests/speaker.py`.

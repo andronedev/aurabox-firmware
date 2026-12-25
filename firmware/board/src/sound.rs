@@ -52,30 +52,41 @@ pub enum Fault {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rate {
-    /// 44117.6 Hz.
+    /// Close to 44.1 kHz.
     Cd,
-    /// 48387 Hz: the closest to 48 kHz this clock can give.
+    /// Close to 48 kHz.
     Video,
-    /// 16042.8 Hz, for the ramps.
+    /// Close to 16 kHz, for the ramps.
     Ramp,
 }
 
+/// Samples of the converter for one sample of sound, by the number of the setting.
+const OVERSAMPLING: [u32; 8] = [256, 272, 264, 248, 240, 136, 128, 120];
+
+/// The clock of the converter in MHz. The original's formula gives 120 after USB boot,
+/// but the box took samples twice as fast (seen on 2026-12-25): `open` measures it.
+static CLOCK: Shared<u32> = Shared::new(SLOW_CLOCK);
+const SLOW_CLOCK: u32 = 120;
+const FAST_CLOCK: u32 = 240;
+
 impl Rate {
-    pub const fn hertz(self) -> u32 {
-        match self {
-            Self::Cd => 44_118,
-            Self::Video => 48_387,
-            Self::Ramp => 16_043,
+    /// Number of the oversampling, and divider: what the original would choose.
+    fn dividers(self) -> (u32, u32) {
+        match (self, CLOCK.get() == FAST_CLOCK) {
+            (Self::Cd, false) => (1, 10),
+            (Self::Video, false) => (3, 10),
+            (Self::Ramp, false) => (5, 55),
+            (Self::Cd, true) => (1, 20),
+            (Self::Video, true) => (6, 39),
+            (Self::Ramp, true) => (1, 55),
         }
     }
 
-    /// Oversampling index, first divider, second divider, with the 120 MHz of USB boot.
-    const fn dividers(self) -> (u32, u32, u32) {
-        match self {
-            Self::Cd => (1, 10, 0),
-            Self::Video => (3, 10, 0),
-            Self::Ramp => (5, 55, 3),
-        }
+    /// Its real value, once the sound is open.
+    pub fn hertz(self) -> u32 {
+        let (oversampling, divider) = self.dividers();
+        let divider = OVERSAMPLING[oversampling as usize] * divider;
+        (CLOCK.get() * 1_000_000 + divider / 2) / divider
     }
 }
 
@@ -117,10 +128,13 @@ mod path {
     pub const POWER_DOWN: u32 = 0xC00;
 }
 
-pub struct Sound(());
+pub struct Sound {
+    /// Blocks taken in 20 ms at the lowest rate: 20 or 40 depending on the clock.
+    speed: u32,
+}
 
 impl Sound {
-    /// Brings the output up in silence: about 170 ms. The amplifier stays off.
+    /// Brings the output up in silence: about 200 ms. The amplifier stays off.
     pub fn open() -> Result<Self, Fault> {
         const CONVERTER_SUPPLY: u32 = 1 << 29;
         const CONVERTER_SUPPLY_SWITCH: u32 = 1 << 17;
@@ -138,12 +152,16 @@ impl Sound {
 
         start_converter();
         reserve_buffer();
-        let this = Self(());
+        let mut this = Self { speed: 0 };
         this.raise_output()?;
         this.set_rate(Rate::Cd)?;
         set(HEADPHONE, path::CONVERTER_TO_HEADPHONE);
         this.restart(0)?;
         Ok(this)
+    }
+
+    pub fn speed(&self) -> u32 {
+        self.speed
     }
 
     /// Silences the output and brings it down: about 200 ms.
@@ -236,7 +254,8 @@ impl Sound {
 
     fn set_rate(&self, rate: Rate) -> Result<(), Fault> {
         const LOAD: u32 = 0x100;
-        let (oversampling, first, second) = rate.dividers();
+        let (oversampling, first) = rate.dividers();
+        let second = (OVERSAMPLING[oversampling as usize] * first / 1_500).saturating_sub(1);
         start_converter();
         clear(CLOCKS, 0x0100_0000);
         modify(DIVIDER, 0x2FF, second | LOAD);
@@ -252,7 +271,25 @@ impl Sound {
         Ok(())
     }
 
-    fn raise_output(&self) -> Result<(), Fault> {
+    /// Finds the clock of the converter from the speed at which it takes samples.
+    fn measure_clock(&mut self, value: i16) -> Result<(), Fault> {
+        const TIME: u32 = 20;
+        CLOCK.set(SLOW_CLOCK);
+        self.set_rate(Rate::Ramp)?;
+        self.restart(value)?;
+        time::wait_ms(2);
+        let before = GIVEN.get();
+        time::wait_ms(TIME);
+        self.speed = GIVEN.get().wrapping_sub(before);
+        self.finish()?;
+        // One block each millisecond with the slow clock.
+        if self.speed > TIME * 3 / 2 {
+            CLOCK.set(FAST_CLOCK);
+        }
+        Ok(())
+    }
+
+    fn raise_output(&mut self) -> Result<(), Fault> {
         const LOWEST: i32 = -32_768;
         clear(RECORDER_PATH, 0x40);
         clear(HEADPHONE, 0x19);
@@ -277,6 +314,7 @@ impl Sound {
         clear(HEADPHONE, 0x3E0);
         set(HEADPHONE, path::OUTPUT_STAGE);
 
+        self.measure_clock(LOWEST as i16)?;
         self.set_rate(Rate::Ramp)?;
         self.hold(LOWEST as i16)?;
         set(MICROPHONE, path::RAMP);

@@ -7,7 +7,7 @@ SAVED, SAVED_SIZE = 0x803E00, 0xC0
 SOURCE = Path(__file__).parent.parent / "firmware/ram/src/bin/speaker/log.rs"
 FAULTS = {"RadioFault": ("silent", "no patch in the flash"), "SoundFault": (None, "opening", "changing rate"),
           "Crash": (None, "unknown instruction", "no code there", "no memory there", "hung")}
-HEXADECIMAL = ("SoundRegister", "RadioPort", "RadioVersion", "MicrophoneBefore", "CrashPlace", "CrashTrail")
+HEXADECIMAL = ("FlashWrong", "SoundRegister", "RadioPort", "RadioVersion", "MicrophoneBefore", "CrashPlace", "CrashTrail")
 
 
 def names():
