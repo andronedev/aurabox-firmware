@@ -5,6 +5,7 @@
 
 use display::Color;
 
+use crate::clock::Alarm;
 use crate::control::View;
 use crate::phones::{MOST, Phones, Saved};
 
@@ -15,6 +16,8 @@ pub const PAGES_OF_A_BLOCK: usize = 16;
 const TAG: [u8; 4] = *b"AUR2";
 const PHONES: usize = 16;
 const PHONE: usize = 22;
+/// After the phones. A page written before they existed has zeros there.
+const MORE: usize = PHONES + MOST * PHONE;
 const CHECK: usize = PAGE - 4;
 
 /// Everything but the phones.
@@ -25,6 +28,9 @@ pub struct Settings {
     pub view: View,
     pub brightness: u8,
     pub lamp: Color,
+    pub alarm: Alarm,
+    pub has_12_hours: bool,
+    pub is_fahrenheit: bool,
 }
 
 pub fn write(page: &mut [u8; PAGE], number: u32, settings: Settings, phones: &Phones) {
@@ -37,6 +43,9 @@ pub fn write(page: &mut [u8; PAGE], number: u32, settings: Settings, phones: &Ph
     for (place, phone) in page[PHONES..].chunks_exact_mut(PHONE).zip(phones.save()) {
         place.copy_from_slice(&phone);
     }
+    let Alarm { is_on, hour, minute, scene } = settings.alarm;
+    let more = [is_on.into(), hour, minute, scene, settings.has_12_hours.into(), settings.is_fahrenheit.into()];
+    page[MORE..MORE + 6].copy_from_slice(&more);
     let sum = sum(&page[..CHECK]);
     page[CHECK..].copy_from_slice(&sum.to_le_bytes());
 }
@@ -55,6 +64,14 @@ pub fn read(page: &[u8; PAGE]) -> (Settings, Phones) {
         view: View::ALL[usize::from(page[10]) % View::ALL.len()],
         brightness: page[11],
         lamp: Color::from_bits(page[12]).unwrap_or(Color::White),
+        alarm: Alarm {
+            is_on: page[MORE] == 1,
+            hour: page[MORE + 1] % 24,
+            minute: page[MORE + 2] % 60,
+            scene: page[MORE + 3],
+        },
+        has_12_hours: page[MORE + 4] == 1,
+        is_fahrenheit: page[MORE + 5] == 1,
     };
     let mut saved: Saved = [[0; PHONE]; MOST];
     for (phone, place) in saved.iter_mut().zip(page[PHONES..].chunks_exact(PHONE)) {
@@ -79,7 +96,16 @@ mod tests {
         for n in 1..=8 {
             phones.remember(Address([n; 6]), LinkKey([n; 16]));
         }
-        let settings = Settings { volume: 40, sound: 1, view: View::Music, brightness: 3, lamp: Color::Blue };
+        let settings = Settings {
+            volume: 40,
+            sound: 1,
+            view: View::Rain,
+            brightness: 3,
+            lamp: Color::Blue,
+            alarm: Alarm { is_on: true, hour: 23, minute: 59, scene: 3 },
+            has_12_hours: true,
+            is_fahrenheit: true,
+        };
         let mut page = [0xFF; PAGE];
         assert_eq!(number(&page), None);
         write(&mut page, 77, settings, &phones);

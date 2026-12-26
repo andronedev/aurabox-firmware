@@ -9,18 +9,22 @@ MEMORY {
     /* 0x803EBC: count of crashes. 0x803EC0: where the program comes from. 0x803EC4 to
        0x804000: start/load.s, for a new start after a crash. */
     /* 0x804000: table of sections. */
-    RAM : ORIGIN = 0x804040, LENGTH = 0x825800 - 0x804040
+    RAM : ORIGIN = 0x804040, LENGTH = 0x825E00 - 0x804040
+    /* After the buffers of the serial port, the sound and USB.  */
+    TOP : ORIGIN = 0x827600, LENGTH = 0xA00
 }
 ENTRY(entry)
 SECTIONS {
     .stacks (NOLOAD) : { *(.stacks) } > STACKS
-    .log (NOLOAD) : { KEEP(*(.log)) } > LOW
+    .sent (NOLOAD) : { *(.sent) *(.page) } > TOP
+    .place (NOLOAD) : { KEEP(*(.place)) } > LOW
     .lines (NOLOAD) : { *(.lines) } > LOW
     .zeroed (NOLOAD) : { zeroed_start = .; *(.zeroed) . = ALIGN(4); zeroed_end = .; } > LOW
     .saved (NOLOAD) : { KEEP(*(.saved)) } > SAVED
     .text : { code_start = .; KEEP(*(.text.entry)) *(.text .text.*) code_end = .; } > RAM
     .rodata : { *(.rodata .rodata.*) } > RAM
     .data : { *(.data .data.*) . = ALIGN(4); } > RAM
+    .log (NOLOAD) : { *(.log) } > RAM
     .bss (NOLOAD) : { bss_start = .; *(.bss .bss.* COMMON) . = ALIGN(4); bss_end = .; } > RAM
     /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) }
 }

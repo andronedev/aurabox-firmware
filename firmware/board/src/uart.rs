@@ -58,7 +58,7 @@ pub enum Speed {
 // Outside of the program's memory, which has no room to spare: `open` prepares them.
 #[unsafe(link_section = ".lines")]
 static RECEIVED: Ring<u8, 8192> = Ring::new(0);
-#[unsafe(link_section = ".lines")]
+#[unsafe(link_section = ".sent")]
 static TO_SEND: Ring<u8, 2048> = Ring::new(0);
 static IS_OPEN: Shared<bool> = Shared::new(false);
 static LAST_WORD: Shared<usize> = Shared::new(0);

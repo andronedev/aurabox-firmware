@@ -38,7 +38,6 @@ mod operation {
 
 mod pdu {
     pub const CAPABILITIES: u8 = 0x10;
-    pub const TRACK: u8 = 0x20;
     pub const REGISTER: u8 = 0x31;
     pub const ABORT_CONTINUING: u8 = 0x41;
     pub const SET_VOLUME: u8 = 0x50;
@@ -46,12 +45,8 @@ mod pdu {
 
 mod notification {
     pub const STATUS: u8 = 1;
-    pub const TRACK: u8 = 2;
     pub const VOLUME: u8 = 13;
 }
-
-const TITLE: u8 = 1;
-const ARTIST: u8 = 2;
 
 const INVALID_COMMAND: u8 = 0;
 const INVALID_PARAMETER: u8 = 1;
@@ -206,48 +201,18 @@ impl Remote {
         match (kind, pdu) {
             (kind::STABLE, pdu::CAPABILITIES) => {
                 body.take(2);
-                for event in [notification::STATUS, notification::TRACK] {
-                    if body.0.contains(&event) {
-                        self.register(event, output);
-                    }
+                if body.0.contains(&notification::STATUS) {
+                    self.register(notification::STATUS, output);
                 }
             }
-            (kind::INTERIM | kind::CHANGED, pdu::REGISTER) => {
-                let event = body.u8();
-                match event {
-                    Some(notification::STATUS) => {
-                        if let Some(status) = body.u8() {
-                            notify(Event::Playing(status == 1));
-                        }
-                    }
-                    Some(notification::TRACK) => {
-                        let wanted = [0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, TITLE, 0, 0, 0, ARTIST];
-                        self.request(kind::STATUS, pdu::TRACK, &wanted, output);
-                    }
-                    _ => {}
+            (kind::INTERIM | kind::CHANGED, pdu::REGISTER) if body.u8() == Some(notification::STATUS) => {
+                if let Some(status) = body.u8() {
+                    notify(Event::Playing(status == 1));
                 }
                 // A notification is sent once, then has to be asked for again.
-                if let (kind::CHANGED, Some(event @ (notification::STATUS | notification::TRACK))) = (kind, event) {
-                    self.register(event, output);
+                if kind == kind::CHANGED {
+                    self.register(notification::STATUS, output);
                 }
-            }
-            (kind::STABLE, pdu::TRACK) => {
-                let (mut title, mut artist) = (&[][..], &[][..]);
-                let count = body.u8().unwrap_or(0);
-                for _ in 0..count {
-                    let (Some(name), Some(_character_set), Some(length)) = (body.be32(), body.be16(), body.be16())
-                    else {
-                        break;
-                    };
-                    // A long answer is cut into several packets; the first is enough here.
-                    let value = body.take(usize::from(length).min(body.0.len())).unwrap_or(&[]);
-                    match u8::try_from(name) {
-                        Ok(TITLE) => title = value,
-                        Ok(ARTIST) => artist = value,
-                        _ => {}
-                    }
-                }
-                notify(Event::Track { title: text(title), artist: text(artist) });
             }
             _ => {}
         }
@@ -265,14 +230,6 @@ impl Remote {
     fn next_label(&mut self) -> u8 {
         self.label = (self.label + 1) & 0xF;
         self.label
-    }
-}
-
-/// The longest start of `bytes` that is valid text: a cut answer may end inside a letter.
-fn text(bytes: &[u8]) -> &str {
-    match core::str::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(error) => core::str::from_utf8(&bytes[..error.valid_up_to()]).unwrap_or(""),
     }
 }
 

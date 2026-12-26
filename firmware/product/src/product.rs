@@ -7,11 +7,13 @@ use bluetooth::{Address, Event, LinkId, LinkKey};
 use display::{Canvas, Color, SIZE};
 use sensors::{BUTTONS, Debounce, Key, battery_level};
 
-use crate::control::{self, Command, Deframer, Message, Time, View, code};
+use crate::clock::{Alarm, Clock, Date, SLEEPS, Time};
+use crate::control::{self, Command, Deframer, Message, View, code};
 use crate::kept::Settings;
+use crate::menu::{self, Menu, Repeat, Values};
 use crate::phones::Phones;
 use crate::press::{Press, Presses};
-use crate::scenes::{self, Levels, Scenery};
+use crate::scenes::{self, FOLDS, Levels, Scenery, Track};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Power {
@@ -31,6 +33,8 @@ pub enum Action {
     SendSerial(LinkId, Message),
     SendHome(LinkId, Message),
     Tune(u8, [i32; 5]),
+    /// For the clock that goes on while the box is off. The day only when it is told.
+    SetClock(Time, Option<Date>),
     /// The known phones changed: to be kept for the next start.
     Save,
 }
@@ -54,6 +58,22 @@ const EMPTY_MEASURES: u8 = 10;
 
 const PAIRING_TIME: u32 = 180_000;
 const NOTICE_TIME: u32 = 1_500;
+/// A touch of a music button, seen.
+const TRACK_TIME: u32 = 600;
+/// One picture of an animation.
+const STEP: u32 = 40;
+/// Columns that go by in one of them, from one view to the next.
+const SLIDE: usize = 2;
+/// The white dots of the music fall by one row in this time.
+const PEAK_FALL: u32 = 120;
+/// How often an empty battery is told.
+const EMPTY_NOTICE: u32 = 60_000;
+
+/// An alarm that nobody stops ends by itself.
+const RING_TIME: u32 = 10 * 60_000;
+const SNOOZE: u32 = 9 * 60;
+/// The music goes down during the last seconds before sleep.
+const FADE: u32 = 32;
 /// A phone that has just been called and did not answer is not called again before this.
 const CALL_PAUSE: u32 = 2_000;
 
@@ -67,7 +87,9 @@ enum Overlay {
     Volume,
     Battery,
     Paired,
+    Connected,
     Sound,
+    Track(Track),
 }
 
 #[derive(Clone, Copy, Default)]
@@ -117,6 +139,24 @@ pub struct Product {
     pictures: Pictures,
     lamp: Color,
     brightness: u8,
+    has_12_hours: bool,
+    is_fahrenheit: bool,
+    menu: Option<Menu>,
+    repeat: Repeat,
+    /// The view that goes out, and since when.
+    leaving: Option<(View, u32)>,
+    /// The screen that opens or closes, since when.
+    folding: Option<u32>,
+    peaks: Levels,
+    peaks_since: u32,
+    told_empty: u32,
+    alarm: Alarm,
+    /// Since when it rings, and whether the box was on before.
+    ringing: Option<(u32, bool)>,
+    /// Seconds before it rings again.
+    snooze: Option<u32>,
+    /// Seconds before standby, and the place in `SLEEPS` they come from.
+    sleep: Option<(u32, u8)>,
     overlay: Option<(Overlay, u32)>,
     pairing_until: Option<u32>,
     phones: Phones,
@@ -125,9 +165,11 @@ pub struct Product {
     source: Option<LinkId>,
     /// The next known phone to call, and when.
     call: Option<(usize, u32)>,
-    time: Option<(Time, u32)>,
+    clock: Clock,
     celsius: Option<i32>,
-    battery: u32,
+    /// Unknown until the first measure.
+    battery: Option<u32>,
+    battery_mv: u16,
     is_plugged: bool,
     empty_measures: u8,
     standby_since: u32,
@@ -157,15 +199,29 @@ impl Product {
             pictures: Pictures::new(),
             lamp: Color::White,
             brightness: 7,
+            has_12_hours: false,
+            is_fahrenheit: false,
+            menu: None,
+            repeat: Repeat::new(),
+            leaving: None,
+            folding: Some(0),
+            peaks: SILENCE,
+            peaks_since: 0,
+            told_empty: 0,
+            alarm: Alarm { is_on: false, hour: 7, minute: 0, scene: 0 },
+            ringing: None,
+            snooze: None,
+            sleep: None,
             overlay: None,
             pairing_until: None,
             phones: Phones::new(),
             peers: [Peer { address: None, is_home: false, is_streaming: false, is_playing: false }; LINKS],
             source: None,
             call: None,
-            time: None,
+            clock: Clock::new(),
             celsius: None,
-            battery: 0,
+            battery: None,
+            battery_mv: 0,
             is_plugged: true,
             empty_measures: 0,
             standby_since: 0,
@@ -184,6 +240,43 @@ impl Product {
 
     pub fn volume(&self) -> u8 {
         self.volume
+    }
+
+    /// What is really heard: before sleep the music goes away little by little.
+    pub fn heard_volume(&self) -> u8 {
+        match self.sleep {
+            Some((left, _)) if left < FADE => (u32::from(self.volume) * left / FADE) as u8,
+            _ => self.volume,
+        }
+    }
+
+    /// How loud the alarm rings, from 1 to 4, when it does.
+    pub fn ring(&self) -> Option<u32> {
+        self.ringing.map(|(since, _)| 1 + (self.now.wrapping_sub(since) / 15_000).min(3))
+    }
+
+    /// The alarm to leave to the clock of a box that switches itself off.
+    pub fn alarm(&self) -> Option<Alarm> {
+        Some(self.alarm).filter(|alarm| alarm.is_on && self.clock.time().is_some())
+    }
+
+    pub fn time(&self) -> Option<Time> {
+        self.clock.time()
+    }
+
+    /// From the clock that goes on while the box is off.
+    pub fn set_time(&mut self, time: Time) {
+        self.clock.set(time, self.now);
+    }
+
+    /// Whether the last picture is still going away.
+    pub fn is_closing(&self) -> bool {
+        self.power == Power::Standby && self.fold_step().is_some()
+    }
+
+    fn fold_step(&self) -> Option<u32> {
+        let step = self.now.wrapping_sub(self.folding?) / STEP;
+        (step <= FOLDS).then_some(step)
     }
 
     pub fn sound(&self) -> u8 {
@@ -205,9 +298,9 @@ impl Product {
     }
 
     pub fn settings(&self) -> Settings {
-        let Self { volume, view, brightness, lamp, .. } = *self;
+        let Self { volume, view, brightness, lamp, alarm, has_12_hours, is_fahrenheit, .. } = *self;
         // The sound that the home tunes is not kept: its filters are not.
-        Settings { volume, sound: u8::from(self.sound == 1), view, brightness, lamp }
+        Settings { volume, sound: u8::from(self.sound == 1), view, brightness, lamp, alarm, has_12_hours, is_fahrenheit }
     }
 
     pub fn set_settings(&mut self, settings: Settings) {
@@ -216,6 +309,9 @@ impl Product {
         self.view = settings.view;
         self.brightness = settings.brightness.clamp(1, 7);
         self.lamp = settings.lamp;
+        self.alarm = settings.alarm;
+        self.has_12_hours = settings.has_12_hours;
+        self.is_fahrenheit = settings.is_fahrenheit;
     }
 
     /// Whether the power has to go off for good, to spare the battery.
@@ -252,7 +348,8 @@ impl Product {
     }
 
     fn show(&mut self, overlay: Overlay) {
-        self.overlay = Some((overlay, self.now.wrapping_add(NOTICE_TIME)));
+        let time = if matches!(overlay, Overlay::Track(_)) { TRACK_TIME } else { NOTICE_TIME };
+        self.overlay = Some((overlay, self.now.wrapping_add(time)));
     }
 
     // Power.
@@ -262,13 +359,15 @@ impl Product {
             return;
         }
         self.power = power;
-        self.overlay = None;
+        self.folding = Some(self.now);
+        (self.menu, self.leaving, self.sleep, self.overlay) = (None, None, None, None);
         self.pairing_until = None;
         self.call = None;
         match power {
             Power::On => self.call_phones(),
             Power::Standby => {
                 self.standby_since = self.now;
+                self.ringing = None;
                 for i in 0..LINKS {
                     let peer = self.peers[i];
                     let link = LinkId(i as u8);
@@ -302,13 +401,25 @@ impl Product {
             return;
         }
         let held = self.debounce.held();
+        if self.ringing.is_some() {
+            if held != 0 {
+                self.stop_ringing(held & 1 == 0);
+                self.presses.forget();
+            }
+            self.presses.update(held, self.now);
+            return;
+        }
         let was_changing = core::mem::replace(&mut self.is_changing_sound, held == SOUND_BUTTONS);
         if self.is_changing_sound && !was_changing {
             self.sound = u8::from(self.sound == 0);
             self.show(Overlay::Sound);
         }
-        let Some((i, press)) = self.presses.update(held, self.now) else { return };
-        let key = BUTTONS[i].key;
+        let press = self.presses.update(held, self.now).map(|(i, press)| (BUTTONS[i].key, press));
+        if self.menu.is_some() {
+            self.choose(held, press);
+            return;
+        }
+        let Some((key, press)) = press else { return };
         if self.power == Power::Standby {
             self.set_power(Power::On);
             return;
@@ -325,14 +436,124 @@ impl Product {
             (Key::Plus, Press::Long) => self.press(Button::Next),
             (Key::Light, Press::Short) => self.next_view(),
             (Key::Light, Press::Long) => {
-                self.brightness = if self.brightness > 1 { 1 } else { 7 };
+                self.menu = Some(Menu::new(self.now));
+                self.overlay = None;
+            }
+        }
+    }
+
+    /// The buttons while the menu is open.
+    fn choose(&mut self, held: u8, press: Option<(Key, Press)>) {
+        const MINUS: u8 = 1 << 2;
+        const PLUS: u8 = 1 << 3;
+        let turned = match held {
+            MINUS => Some(menu::Key::Less),
+            PLUS => Some(menu::Key::More),
+            _ => None,
+        };
+        let turned = self.repeat.update(turned, self.now);
+        let key = match press {
+            Some((Key::Power, _) | (Key::Light, Press::Long)) => {
+                self.menu = None;
+                return;
+            }
+            Some((Key::Light | Key::Play, Press::Short)) => Some(menu::Key::Enter),
+            _ => turned,
+        };
+        let (Some(key), Some(mut menu)) = (key, self.menu) else { return };
+        let old = self.values();
+        let mut new = old;
+        menu.press(key, &mut new, self.now);
+        self.menu = Some(menu);
+        self.brightness = new.brightness;
+        self.sound = if new.sound == old.sound { self.sound } else { new.sound };
+        self.has_12_hours = new.has_12_hours;
+        self.is_fahrenheit = new.is_fahrenheit;
+        if new.lamp != old.lamp {
+            (self.lamp, self.view) = (new.lamp, View::Lamp);
+        }
+        if new.sleep != old.sleep {
+            self.set_sleep(SLEEPS[usize::from(new.sleep)]);
+        }
+        if new.alarm != old.alarm {
+            self.set_alarm(new.alarm);
+        }
+        if let Some(time) = new.time
+            && new.time != old.time
+        {
+            self.clock.set(time, self.now);
+            self.act(Action::SetClock(time, None));
+        }
+    }
+
+    fn values(&self) -> Values {
+        Values {
+            brightness: self.brightness,
+            sound: self.sound.min(1),
+            lamp: self.lamp,
+            sleep: self.sleep.map_or(0, |(_, place)| place),
+            alarm: self.alarm,
+            time: self.clock.time(),
+            has_12_hours: self.has_12_hours,
+            is_fahrenheit: self.is_fahrenheit,
+        }
+    }
+
+    // The alarm and the sleep timer.
+
+    fn set_alarm(&mut self, alarm: Alarm) {
+        (self.alarm, self.snooze) = (alarm, None);
+    }
+
+    /// Any number of minutes; the menu shows the closest choice.
+    fn set_sleep(&mut self, minutes: u8) {
+        let place = SLEEPS.iter().position(|choice| *choice >= minutes).unwrap_or(SLEEPS.len() - 1);
+        self.sleep = (minutes > 0).then_some((u32::from(minutes) * 60, place as u8));
+    }
+
+    fn start_ringing(&mut self) {
+        let was_on = self.power == Power::On;
+        self.set_power(Power::On);
+        (self.menu, self.snooze, self.sleep) = (None, None, None);
+        self.ringing = Some((self.now, was_on));
+    }
+
+    fn stop_ringing(&mut self, is_snooze: bool) {
+        self.ringing = None;
+        self.snooze = is_snooze.then_some(SNOOZE);
+    }
+
+    /// Every second.
+    fn second(&mut self) {
+        if let Some((left, _)) = &mut self.sleep {
+            *left -= 1;
+            if *left == 0 {
+                self.set_power(Power::Standby);
+            }
+        }
+        let is_snoozed = self.snooze.as_mut().is_some_and(|left| {
+            *left -= 1;
+            *left == 0
+        });
+        let is_time = self.alarm.is_on
+            && self.clock.time() == Time::new(self.alarm.hour, self.alarm.minute, 0);
+        if is_time || is_snoozed {
+            self.start_ringing();
+        }
+        if let Some((since, was_on)) = self.ringing
+            && self.now.wrapping_sub(since) > RING_TIME
+        {
+            self.stop_ringing(false);
+            if !was_on {
+                self.set_power(Power::Standby);
             }
         }
     }
 
     pub fn sensors(&mut self, celsius: i32, battery_mv: u32, is_plugged: bool) {
         self.celsius = Some(celsius);
-        self.battery = battery_level(battery_mv);
+        self.battery = Some(battery_level(battery_mv));
+        self.battery_mv = battery_mv as u16;
         if self.is_plugged != is_plugged {
             self.standby_since = self.now;
         }
@@ -388,6 +609,10 @@ impl Product {
             Event::Secured => {
                 if let Some(address) = peer.address {
                     self.phones.used(address);
+                    // A new one is told by its pairing; the home is not a phone, but this is not known yet.
+                    if self.power == Power::On && self.overlay.is_none() && self.now > 0 {
+                        self.show(Overlay::Connected);
+                    }
                 }
             }
             Event::StreamStarted => {
@@ -425,7 +650,6 @@ impl Product {
             }
             Event::StreamConfigured(_)
             | Event::Media(_)
-            | Event::Track { .. }
             | Event::SerialOpened
             | Event::SerialClosed => {}
         }
@@ -468,13 +692,28 @@ impl Product {
             }
             Command::GetVolume => answer(&[self.application_volume()]),
             Command::GetPlaying => answer(&[u8::from(self.source.is_some())]),
-            Command::SetTime(time) => self.time = Some((time, self.now)),
+            Command::SetTime(time, date) => {
+                self.clock.set(time, self.now);
+                self.act(Action::SetClock(time, Some(date)));
+            }
+            Command::SetAlarm(alarm) => self.set_alarm(alarm),
+            Command::GetAlarm => {
+                let Alarm { is_on, hour, minute, scene } = self.alarm;
+                answer(&[hour, minute, scene, if is_on { 0xFF } else { 0 }]);
+            }
+            Command::SetSleep(minutes) => self.set_sleep(minutes),
+            Command::GetSleep => answer(&[self.sleep.map_or(0, |(left, _)| left.div_ceil(60) as u8)]),
+            Command::SetFahrenheit(is_fahrenheit) => self.is_fahrenheit = is_fahrenheit,
+            Command::GetFahrenheit => answer(&[self.is_fahrenheit.into()]),
+            Command::GetBattery => answer(&self.battery_mv.to_le_bytes()),
+            Command::GetSource => answer(&[0]),
+            Command::Play(on) => self.press(if on { Button::Play } else { Button::Pause }),
             Command::SetBrightness(level) => self.brightness = (u32::from(level) * 8 / 211).min(7) as u8,
             Command::Show(picture) => self.show_picture(0, 0, picture),
             Command::ShowFrame { index, delay, picture } => self.show_picture(index, delay, picture),
             Command::SetView(view) => {
-                self.view = view;
                 self.pictures.clear();
+                self.change_view(view);
             }
             Command::GetView => {
                 const PICTURES: u8 = 0x0A;
@@ -516,7 +755,7 @@ impl Product {
             self.volume,
             u8::from(self.source.is_some()),
             View::ALL.iter().position(|view| *view == self.view).unwrap_or(0) as u8,
-            self.battery as u8,
+            self.battery.unwrap_or(0) as u8,
             u8::from(self.is_plugged),
             celsius.to_le_bytes()[0],
             self.peers.iter().filter(|peer| peer.address.is_some()).count() as u8,
@@ -556,6 +795,14 @@ impl Product {
     fn press(&mut self, button: Button) {
         if let Some(link) = self.player() {
             self.act(Action::Press(link, button));
+            if self.power == Power::On {
+                self.show(Overlay::Track(match button {
+                    Button::Next => Track::Next,
+                    Button::Previous => Track::Previous,
+                    Button::Pause => Track::Pause,
+                    _ => Track::Play,
+                }));
+            }
         }
     }
 
@@ -563,8 +810,7 @@ impl Product {
         match self.player() {
             Some(link) => {
                 let peer = self.peers[usize::from(link.0)];
-                let button = if peer.is_playing || peer.is_streaming { Button::Pause } else { Button::Play };
-                self.act(Action::Press(link, button));
+                self.press(if peer.is_playing || peer.is_streaming { Button::Pause } else { Button::Play });
             }
             None => self.call_phones(),
         }
@@ -589,13 +835,31 @@ impl Product {
     // The screen.
 
     fn next_view(&mut self) {
-        const CYCLE: [View; 6] =
-            [View::Clock, View::Temperature, View::Music, View::Rainbow, View::Party, View::Lamp];
+        // The original's order, then ours. The countdown needs the application.
+        const CYCLE: [View; 10] = [
+            View::Clock,
+            View::Temperature,
+            View::Music,
+            View::Pulse,
+            View::Fire,
+            View::Rain,
+            View::Forest,
+            View::Rainbow,
+            View::Party,
+            View::Lamp,
+        ];
         let was_picture = self.pictures.is_shown();
         self.pictures.clear();
         let i = CYCLE.iter().position(|view| *view == self.view).unwrap_or(CYCLE.len() - 1);
         if !was_picture {
-            self.view = CYCLE[(i + 1) % CYCLE.len()];
+            self.change_view(CYCLE[(i + 1) % CYCLE.len()]);
+        }
+    }
+
+    fn change_view(&mut self, view: View) {
+        if view != self.view {
+            self.leaving = Some((self.view, self.now));
+            self.view = view;
         }
     }
 
@@ -615,6 +879,16 @@ impl Product {
 
     pub fn tick(&mut self, now: u32) {
         self.now = now;
+        while self.clock.step(now) {
+            self.second();
+        }
+        if self.menu.is_some_and(|menu| menu.is_forgotten(now)) {
+            self.menu = None;
+        }
+        if self.is_empty() && self.power == Power::On && now.wrapping_sub(self.told_empty) > EMPTY_NOTICE {
+            self.told_empty = now;
+            self.show(Overlay::Battery);
+        }
         let is_past = |due: u32| now.wrapping_sub(due) < u32::MAX / 2;
         if self.overlay.is_some_and(|(_, until)| is_past(until)) {
             self.overlay = None;
@@ -633,44 +907,80 @@ impl Product {
         }
     }
 
-    pub fn time(&self) -> Option<Time> {
-        let (time, since) = self.time?;
-        let start = (u32::from(time.hour) * 60 + u32::from(time.minute)) * 60 + u32::from(time.second);
-        let seconds = (start + self.now.wrapping_sub(since) / 1_000) % 86_400;
-        Some(Time {
-            hour: (seconds / 3_600) as u8,
-            minute: (seconds / 60 % 60) as u8,
-            second: (seconds % 60) as u8,
-        })
+    fn is_empty(&self) -> bool {
+        self.battery == Some(0) && !self.is_plugged
     }
 
     /// The picture of the moment and its brightness from 0 to 7, or nothing when the
     /// screen has to be off.
-    pub fn picture(&self, levels: &Levels) -> Option<(Canvas, u8)> {
-        if self.power == Power::Standby {
-            return None;
-        }
-        let picture = match self.overlay {
-            Some((Overlay::Volume, _)) => scenes::volume(self.volume),
-            Some((Overlay::Battery, _)) => scenes::battery(self.battery, self.is_plugged),
-            Some((Overlay::Paired, _)) => scenes::paired(),
-            Some((Overlay::Sound, _)) => scenes::sound(self.sound),
-            None if self.is_pairing() => scenes::pairing(self.now),
-            None => match self.pictures.now(self.now) {
-                Some(picture) => picture,
-                None => {
-                    let scenery = Scenery {
-                        time: self.time(),
-                        celsius: self.celsius,
-                        lamp: self.lamp,
-                        levels: *levels,
-                        countdown: 0,
-                    };
-                    scenes::view(self.view, &scenery, self.now)
-                }
-            },
+    pub fn picture(&mut self, levels: &Levels) -> Option<(Canvas, u8)> {
+        let folding = self.fold_step();
+        let step = match (self.power, folding) {
+            (Power::Standby, None | Some(FOLDS)) => return None,
+            (Power::Standby, Some(step)) => step,
+            (Power::On, Some(step)) => FOLDS - step,
+            (Power::On, None) => 0,
         };
-        Some((picture, self.brightness))
+        self.follow_peaks(levels);
+        let mut picture = self.content(levels);
+        if step > 0 {
+            picture = scenes::fold(&picture, step);
+        }
+        Some((picture, if self.ringing.is_some() { 7 } else { self.brightness }))
+    }
+
+    fn follow_peaks(&mut self, levels: &Levels) {
+        let falls = self.now.wrapping_sub(self.peaks_since) >= PEAK_FALL;
+        if falls {
+            self.peaks_since = self.now;
+        }
+        for (peak, level) in self.peaks.iter_mut().zip(levels) {
+            *peak = (*level).max(peak.saturating_sub(falls.into()));
+        }
+    }
+
+    fn content(&mut self, levels: &Levels) -> Canvas {
+        let now = self.now;
+        if let Some((since, _)) = self.ringing {
+            return scenes::sunrise(self.clock.time(), self.has_12_hours, now.wrapping_sub(since));
+        }
+        if let Some((overlay, _)) = self.overlay {
+            return match overlay {
+                Overlay::Volume => scenes::volume(self.volume),
+                Overlay::Battery => scenes::battery(self.battery.unwrap_or(0), self.is_plugged),
+                Overlay::Paired => scenes::paired(),
+                Overlay::Connected => scenes::connected(),
+                Overlay::Sound => scenes::sound(self.sound),
+                Overlay::Track(track) => scenes::track(track),
+            };
+        }
+        if let Some(menu) = &self.menu {
+            return scenes::menu(menu, &self.values(), now);
+        }
+        if self.is_pairing() {
+            return scenes::pairing(now);
+        }
+        if let Some(picture) = self.pictures.now(now) {
+            return picture;
+        }
+        let scenery = Scenery {
+            time: self.clock.time(),
+            has_12_hours: self.has_12_hours,
+            celsius: self.celsius,
+            is_fahrenheit: self.is_fahrenheit,
+            lamp: self.lamp,
+            levels: *levels,
+            peaks: self.peaks,
+            countdown: 0,
+        };
+        let picture = scenes::view(self.view, &scenery, now);
+        let Some((old, since)) = self.leaving else { return picture };
+        let step = (now.wrapping_sub(since) / STEP + 1) as usize * SLIDE;
+        if step >= SIZE {
+            self.leaving = None;
+            return picture;
+        }
+        scenes::slide(&scenes::view(old, &scenery, now), &picture, step)
     }
 }
 

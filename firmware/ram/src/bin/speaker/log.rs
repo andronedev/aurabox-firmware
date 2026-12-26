@@ -70,7 +70,9 @@ pub enum Note {
     Ended,
 }
 
-const MOST: usize = 304;
+const MOST: usize = 126;
+/// Once full, the end of the log turns: the start and the last entries are kept.
+const TURNING: usize = 60;
 const MAGIC: u32 = u32::from_le_bytes(*b"LOG1");
 
 #[repr(C)]
@@ -84,7 +86,7 @@ struct Entry {
 #[repr(C)]
 struct Log {
     magic: u32,
-    /// Entries asked for; those over `MOST` are not kept.
+    /// Entries written, those that others took the place of too.
     count: u32,
     entries: [Entry; MOST],
 }
@@ -93,17 +95,25 @@ struct Log {
 static LOG: Global<Log> =
     Global::new(Log { magic: 0, count: 0, entries: [Entry { moment: 0, value: 0 }; MOST] });
 
+/// Where the log is, at a place that `tools/run_ram.py` knows.
+#[unsafe(link_section = ".place")]
+static PLACE: Global<usize> = Global::new(0);
+
 /// Forgets the last run.
 pub fn start() {
     LOG.with(|log| {
         log.magic = MAGIC;
         log.count = 0;
+        // SAFETY: it is ours. Volatile: nothing in the program reads it.
+        PLACE.with(|place| unsafe { core::ptr::write_volatile(place, &raw const *log as usize) });
     });
 }
 
 pub fn note(note: Note, value: u32) {
     LOG.with(|log| {
-        if let Some(entry) = log.entries.get_mut(log.count as usize) {
+        let (count, start) = (log.count as usize, MOST - TURNING);
+        let place = if count < MOST { count } else { start + (count - start) % TURNING };
+        if let Some(entry) = log.entries.get_mut(place) {
             *entry = Entry { moment: time::now() / 10 << 8 | note as u32, value };
         }
         log.count += 1;

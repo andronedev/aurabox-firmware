@@ -7,6 +7,7 @@ const PEAK: i32 = 1_600;
 pub const LENGTH: u32 = 3 * NOTE;
 
 /// The `i`th sample at 44.1 kHz, or nothing after the end.
+#[cfg_attr(target_arch = "arm", instruction_set(arm::t32))]
 pub fn sample(i: u32) -> Option<i16> {
     if i >= LENGTH {
         return None;
@@ -20,6 +21,14 @@ pub fn sample(i: u32) -> Option<i16> {
         sine(age * step) * PEAK / 32_768 * attack / 256 * decay / 256
     };
     Some((voice(0, NOTES[0]) + voice(NOTE, NOTES[1])) as i16)
+}
+
+/// The alarm: the same notes, every two seconds, from as soft as the start to seven times that.
+#[cfg_attr(target_arch = "arm", instruction_set(arm::t32))]
+pub fn ring(i: u32, level: u32) -> i16 {
+    const LOUDER: [i16; 4] = [1, 2, 4, 7];
+    let note = sample(i % (2 * 44_100)).unwrap_or(0);
+    note.saturating_mul(LOUDER[level.clamp(1, 4) as usize - 1])
 }
 
 /// Sine of a phase in 65536ths of a turn, from a parabola corrected once: 0.1 % off.

@@ -40,7 +40,6 @@ pub enum Event<'a> {
     Volume(u8),
     VolumeStep(i8),
     Playing(bool),
-    Track { title: &'a str, artist: &'a str },
     SerialOpened,
     SerialClosed,
     Serial(&'a [u8]),

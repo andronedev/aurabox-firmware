@@ -19,10 +19,11 @@ use board::leds::Leds;
 use board::radio::{self, Radio};
 use board::rescue::{self, Crash};
 use board::time::{self, Stopwatch};
-use board::{inputs, pins, power, sound};
+use board::{clock, inputs, pins, power, sound};
 use display::{Brightness, Canvas, Color, Sm1640};
 use player::Player;
 use product::product::SILENCE;
+use product::clock::{Date, Time};
 use product::{Action, Power, Product};
 use sensors::celsius_tenths;
 
@@ -276,6 +277,24 @@ fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32, 
     }
 }
 
+/// Keeps the day when only the time is told.
+fn set_clock(time: Time, date: Option<Date>) {
+    let Time { hour, minute, second } = time;
+    let known = clock::now().map(|now| Date { year: now.year, month: now.month, day: now.day, weekday: now.weekday });
+    let Date { year, month, day, weekday } =
+        date.or(known).unwrap_or(Date { year: 26, month: 1, day: 1, weekday: 4 });
+    clock::set_now(&clock::Moment { year, month, day, weekday, hour, minute, second });
+}
+
+/// The box starts a minute before its alarm, to be ready when it rings.
+fn leave_alarm(product: &Product) {
+    let Some(alarm) = product.alarm() else { return clock::clear_alarm() };
+    let minutes = (u32::from(alarm.hour) * 60 + u32::from(alarm.minute) + 1_439) % 1_440;
+    if let Some(now) = clock::now() {
+        clock::set_alarm(&now.next((minutes / 60) as u8, (minutes % 60) as u8));
+    }
+}
+
 #[inline(never)]
 fn act(host: &mut Host, speaker: &mut Speaker, keeper: &mut Keeper) -> bool {
     let Some(action) = speaker.product.next_action() else { return false };
@@ -293,6 +312,7 @@ fn act(host: &mut Host, speaker: &mut Speaker, keeper: &mut Keeper) -> bool {
         Action::SendHome(link, message) => _ = host.send_home(link, message.as_bytes()),
         Action::Tune(place, values) => speaker.player.tune(place, values),
         Action::Save => keeper.phones_changed(),
+        Action::SetClock(time, date) => set_clock(time, date),
     }
     true
 }
@@ -300,6 +320,12 @@ fn act(host: &mut Host, speaker: &mut Speaker, keeper: &mut Keeper) -> bool {
 fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut Screen) -> End {
     let mut output = Output::new();
     let mut keeper = Keeper::load(&mut speaker.product);
+    clock::clear_alarm();
+    if let Some(now) = clock::now()
+        && let Some(time) = Time::new(now.hour, now.minute, now.second)
+    {
+        speaker.product.set_time(time);
+    }
     screen.show_start();
     output.open();
     if output.is_broken() {
@@ -357,21 +383,19 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
         while act(host, speaker, &mut keeper) {}
         speaker.follow();
 
-        if speaker.product.power() != state {
+        if speaker.product.power() != state && !speaker.product.is_closing() {
             state = speaker.product.power();
             note(Note::Power, (state == Power::On).into());
             match state {
                 Power::On => output.open(),
-                Power::Standby => {
-                    screen.show(None);
-                    output.close();
-                }
+                Power::Standby => output.close(),
             }
         }
         if let Some(format) = speaker.started.take() {
             output.set_rate(output::rate_for(format));
         }
-        speaker.player.set_volume(speaker.product.volume());
+        speaker.player.set_volume(speaker.product.heard_volume());
+        output.set_ring(speaker.product.ring());
         speaker.player.set_sound(speaker.product.sound());
         output.fill(&mut speaker.player);
 
@@ -399,6 +423,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
 
     write_counters(speaker, &output, radio, idle, &mut written);
     keeper.finish(&speaker.product);
+    leave_alarm(&speaker.product);
     screen.show(None);
     output.close();
     // What standby can switch off depends on the radio surviving this.

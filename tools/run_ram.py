@@ -16,7 +16,7 @@ from read_boot import IDENTIFY, OUT, connect, give_to_user
 BUILT = OUT.parent / "firmware/target"
 REPORT = 0x80FF00
 LATE = 40
-SPEAKER, SPEAKER_END = 0x804040, 0x825800
+SPEAKER, SPEAKER_END = 0x804040, 0x825E00
 # The phones the box knows, with their keys: never in git.
 PHONES = OUT / "phones.bin"
 
@@ -98,7 +98,9 @@ def run_speaker(box, program, wait=input):
 
 
 def read_speaker(box):
-    data = box.memory(speaker_log.LOG, speaker_log.LOG_SIZE)
+    log = speaker_log.place(box.memory(speaker_log.LOG_PLACE, 4))
+    if log is None: raise RuntimeError("the program left no log")
+    data = box.memory(log, speaker_log.LOG_SIZE)
     path = OUT / time.strftime("speaker-%Y%m%d-%H%M%S.bin")
     keep(path, data)
     entries = speaker_log.read_log(data)

@@ -94,6 +94,7 @@ class Chip:
         self.leds, self.scenes, self.last_lit = [Leds() for _ in CLOCK], [], None
         self.flash, self.flash_command = bytearray(flash or b""), []
         self.flash_is_open, self.flash_busy, self.flash_changes = False, 0.0, []
+        self.clock, self.clock_set = [0] * 8, (0.0, [0, 0, 0])
         self.ended = None  # "off" or "restart", for a program that does not go back to the boot ROM
         self.flash_listens = False  # the box lost the first command after its start
         self.flash_is_silent = flash_is_silent
@@ -172,7 +173,7 @@ class Chip:
                 if self.flash_command[:1] != [3]: self.wrong(f"flash command {self.flash_command}")
                 v = int.from_bytes(self.flash[start:start + 4].ljust(4, b"\xff"), "little")
                 self.flash_command[1:4] = (start + 4).to_bytes(3, "big")
-        elif address == CLOCK_VALUE: v = 0
+        elif address == CLOCK_VALUE: v = self.clock[self.regs[CLOCK_BUS] >> 14 & 7]
         elif address == DIVIDER: v = regs[DIVIDER] & ~0x100
         elif address in regs: v = regs[address]
         else: self.wrong(f"read of {address:#x}"); v = 0
@@ -207,13 +208,23 @@ class Chip:
             if self.flash_command: self.flash_listens = not self.flash_is_silent
             self.change_flash(bytes(self.flash_command))
             self.flash_command = []
-        elif address == CLOCK_BUS and value & 0x2280000 == 0x2280000 and not value & 0x20000 and value >> 14 & 7 == 7 and value & 0x80:
-            self.ended, self.finished = "off", True
-            uc.emu_stop()
+        elif address == CLOCK_BUS and value & 0x2280000 == 0x2280000 and not value & 0x20000: self.write_clock(value >> 14 & 7, value & 0x3FFF)
         elif address == FLASH_SEND:
             self.flash_command.append(value & 0xFF)
             if self.flash_command[0] not in (2, 3, 5, 6, 0x20, 0x9F): self.wrong(f"flash command {self.flash_command[0]:#x}")
         elif address == SOUND and value & ~old & 2: self.play_place = 0
+
+    def write_clock(self, register, value):
+        self.clock[register] = value
+        if register != 7: return
+        if value & 0x80:
+            self.ended, self.finished = "off", True
+            self.mu.emu_stop()
+        if value & 8: self.clock_set, self.clock[7] = (self.now, self.clock[:3]), value & ~8
+        if value & 0x10:  # the time goes on, within the day
+            since, (low, middle, high) = self.clock_set
+            seconds = ((middle & 31) * 60 + (low >> 6)) * 60 + (low & 63) + int((self.now - since) / 1e6)
+            self.clock[:3] = [seconds // 60 % 60 << 6 | seconds % 60, middle & ~31 | seconds // 3600 % 24, high]
 
     def change_flash(self, command):
         if not command or self.flash_is_silent or command[0] in (3, 5, 0x9F): return

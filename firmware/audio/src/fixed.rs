@@ -104,3 +104,48 @@ pub mod table {
         if scaled == 32_768 { i16::MAX } else { q16(value, 15) }
     }
 }
+
+/// Far smaller than what the compiler brings. `by` stays under `2^31`.
+#[inline(never)]
+pub fn divide(value: u64, by: u32) -> u64 {
+    let (high, mut low) = ((value >> 32) as u32, value as u32);
+    let mut rest = high % by;
+    for _ in 0..32 {
+        rest = rest << 1 | low >> 31;
+        low <<= 1;
+        if rest >= by {
+            rest -= by;
+            low |= 1;
+        }
+    }
+    u64::from(high / by) << 32 | u64::from(low)
+}
+
+/// The integer square root, one bit at a time as well.
+#[inline(never)]
+#[cfg_attr(target_arch = "arm", instruction_set(arm::t32))]
+pub fn square_root(value: u64) -> u32 {
+    let mut root = 0u32;
+    for bit in (0..32).rev() {
+        let next = root | 1 << bit;
+        if u64::from(next) * u64::from(next) <= value {
+            root = next;
+        }
+    }
+    root
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_small_division_is_the_real_one() {
+        for value in [0, 1, 99, 1 << 31, (44_100 << 32) + 7, u64::MAX, 0x1234_5678_9ABC_DEF0] {
+            for by in [1, 3, 48_000, 1 << 14, i32::MAX as u32] {
+                assert_eq!(divide(value, by), value / u64::from(by), "{value} / {by}");
+            }
+            assert_eq!(u64::from(square_root(value)), value.isqrt(), "{value}");
+        }
+    }
+}

@@ -11,6 +11,7 @@ mod fixed;
 pub mod sbc;
 
 pub use concealment::Concealment;
+pub use fixed::divide;
 
 /// What a successful call has read and written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

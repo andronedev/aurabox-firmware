@@ -34,6 +34,7 @@ const BLOCKS: u32 = (WORDS / BLOCK) as u32;
 
 /// 46 ms at 44.1 kHz.
 pub const ROOM: usize = 2048;
+#[unsafe(link_section = ".zeroed")]
 static SAMPLES: Ring<i16, ROOM> = Ring::new(0);
 static IS_FEEDING: Shared<bool> = Shared::new(false);
 static PLACE: Shared<usize> = Shared::new(0);
@@ -190,9 +191,11 @@ impl Sound {
 
     /// Changes the rate: stops for a moment, best done in silence.
     pub fn change_rate(&self, rate: Rate) -> Result<(), Fault> {
-        self.finish()?;
-        self.set_rate(rate)?;
-        self.restart(0)
+        let is_heard = IS_HEARD.get();
+        IS_HEARD.set(false);
+        let done = self.finish().and_then(|()| self.set_rate(rate)).and_then(|()| self.restart(0));
+        IS_HEARD.set(is_heard);
+        done
     }
 
     pub fn room(&self) -> usize {

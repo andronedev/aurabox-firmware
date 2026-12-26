@@ -15,7 +15,9 @@ const SECOND: LinkId = LinkId(1);
 
 const POWER: u8 = 1;
 const PLAY: u8 = 1 << 1;
+const MINUS: u8 = 1 << 2;
 const PLUS: u8 = 1 << 3;
+const LIGHT: u8 = 1 << 4;
 
 struct Box {
     product: Product,
@@ -74,7 +76,9 @@ impl Box {
         answers.last().expect("an answer")
     }
 
-    fn is_dark(&self) -> bool {
+    /// Once the last picture has gone away.
+    fn is_dark(&mut self) -> bool {
+        self.wait(400);
         self.product.picture(&SILENCE).is_none()
     }
 }
@@ -187,7 +191,6 @@ fn buttons_drive_the_phone() {
 
 #[test]
 fn plus_and_light_together_switch_the_bass_boost_and_nothing_else() {
-    const LIGHT: u8 = 1 << 4;
     let mut this = Box::new();
     let volume = this.product.volume();
     for sound in [1, 0, 1] {
@@ -216,7 +219,8 @@ fn the_original_application_still_works() {
     this.connect(FIRST, PHONE);
     this.actions();
     // Set the volume to 8, ask for it, show the temperature, and a command unknown to us.
-    let requests: [&[u8]; 4] = [&[0x08, 8], &[0x09], &[0x45, 1], &[0x43, 7, 30, 0, 0xFF]];
+    let requests: [&[u8]; 6] =
+        [&[0x08, 8], &[0x09], &[0x45, 1], &[0x43, 7, 30, 2, 0xFF], &[0x42], &[0x4F, 7]];
     let mut answers = Vec::new();
     for body in requests {
         let framed = product::control::Message::new(body).framed();
@@ -232,7 +236,15 @@ fn the_original_application_still_works() {
             }
         }
     }
-    assert_eq!(answers, [&[4, 0x08, 0x55][..], &[4, 0x09, 0x55, 8], &[4, 0x45, 0x55], &[4, 0x43, 0xAA]]);
+    let expected: [&[u8]; 6] = [
+        &[4, 0x08, 0x55],
+        &[4, 0x09, 0x55, 8],
+        &[4, 0x45, 0x55],
+        &[4, 0x43, 0x55],
+        &[4, 0x42, 0x55, 7, 30, 2, 0xFF],
+        &[4, 0x4F, 0xAA],
+    ];
+    assert_eq!(answers, expected);
 }
 
 #[test]
@@ -268,4 +280,114 @@ fn time_goes_by_and_animations_loop() {
     assert_eq!(first, this.product.picture(&SILENCE));
     assert_eq!(this.home(&[code::GET_VIEW])[3], 0x0A);
     assert_eq!(Command::read(&[code::SET_VIEW, 0]), Some(Command::SetView(View::Clock)));
+}
+
+/// The menu, open on one of its items, with a field to change.
+fn open_menu(this: &mut Box, item: usize) {
+    this.hold(LIGHT, 1_100);
+    for _ in 0..item {
+        this.hold(PLUS, 50);
+    }
+    this.hold(LIGHT, 50);
+}
+
+#[test]
+fn an_alarm_set_on_the_box_wakes_it_and_every_button_answers() {
+    let mut this = Box::knowing(&[PHONE]);
+    let volume = this.product.volume();
+    this.home(&[code::SET_TIME, 26, 20, 11, 26, 6, 57, 0, 7]);
+    open_menu(&mut this, 4);
+    this.hold(PLUS, 50); // on, for 7:00
+    this.hold(PLAY, 50);
+    this.hold(PLAY, 50);
+    this.hold(MINUS, 50); // 6:59 is 7:59
+    this.hold(PLUS, 50);
+    this.hold(PLAY, 50);
+    this.hold(POWER, 50);
+    assert_eq!(this.product.volume(), volume, "the menu keeps the buttons for itself");
+    assert_eq!(this.home(&[code::GET_ALARM])[3..], [7, 0, 0, 0xFF]);
+    this.home(&[code::SET_POWER, 0]);
+    this.wait(179_000);
+    assert_eq!((this.product.power(), this.product.ring()), (Power::On, Some(1)));
+    this.wait(50_000);
+    assert_eq!(this.product.ring(), Some(4), "louder and louder");
+
+    // Any button gives nine minutes, power ends it. Neither does anything else.
+    this.hold(PLUS, 2_000);
+    assert_eq!((this.product.ring(), this.product.volume()), (None, volume));
+    this.wait(539_000);
+    assert_eq!(this.product.ring(), Some(1));
+    this.hold(POWER, 1_500);
+    assert_eq!((this.product.ring(), this.product.power()), (None, Power::On));
+    this.wait(3_600_000);
+    assert_eq!(this.product.ring(), None);
+    this.wait(22 * 3_600_000);
+    assert_eq!(this.product.ring(), None);
+    this.wait(3_600_000 - 600_000);
+    this.wait(60_000);
+    assert_eq!(this.product.ring(), Some(4), "every day");
+    this.home(&[code::SET_POWER, 0]);
+    this.wait(1_000);
+    assert_eq!(this.product.ring(), None);
+}
+
+#[test]
+fn an_alarm_nobody_hears_ends_and_the_box_goes_back_to_standby() {
+    let mut this = Box::knowing(&[PHONE]);
+    this.home(&[code::SET_TIME, 26, 20, 11, 26, 6, 59, 59, 7]);
+    this.home(&[code::SET_ALARM, 7, 0, 0, 0xFF]);
+    this.home(&[code::SET_POWER, 0]);
+    this.wait(5_000);
+    assert!(this.product.ring().is_some());
+    this.wait(600_000);
+    assert_eq!((this.product.ring(), this.product.power()), (None, Power::Standby));
+}
+
+#[test]
+fn the_sleep_timer_fades_the_music_then_switches_off() {
+    let mut this = Box::knowing(&[PHONE]);
+    open_menu(&mut this, 3);
+    this.hold(PLUS, 50);
+    let volume = this.product.volume();
+    this.wait(600_000 - 40_000);
+    assert_eq!((this.product.heard_volume(), this.home(&[code::GET_SLEEP])[3]), (volume, 1));
+    this.wait(25_000);
+    assert!((1..volume / 2 + 2).contains(&this.product.heard_volume()));
+    this.wait(20_000);
+    assert_eq!((this.product.power(), this.product.volume()), (Power::Standby, volume));
+    this.hold(PLAY, 50);
+    assert_eq!(this.product.heard_volume(), volume, "back as before");
+}
+
+#[test]
+fn the_menu_closes_by_itself_and_the_time_set_there_is_kept() {
+    let mut this = Box::knowing(&[PHONE]);
+    this.actions();
+    open_menu(&mut this, 5);
+    this.hold(PLUS, 50);
+    let time = this.product.time().expect("the time is set");
+    assert_eq!((time.hour, time.minute), (13, 0));
+    assert!(this.actions().iter().any(|action| matches!(action, Action::SetClock(_, None))));
+    let volume = this.product.volume();
+    this.wait(16_000);
+    this.hold(PLUS, 50);
+    assert_eq!(this.product.volume(), volume + 8, "the buttons are back");
+}
+
+#[test]
+fn the_commands_of_the_original_for_music_and_power() {
+    let mut this = Box::knowing(&[PHONE]);
+    this.connect(FIRST, PHONE);
+    this.product.event(FIRST, Event::StreamStarted);
+    this.product.sensors(21, 3_900, false);
+    assert_eq!(this.home(&[code::GET_BATTERY])[3..], 3_900u16.to_le_bytes());
+    assert_eq!(this.home(&[code::GET_SOURCE])[3..], [0]);
+    for (body, button) in [([0x0A, 0], Button::Pause), ([0x12, 1], Button::Next), ([0x12, 0], Button::Previous)] {
+        this.product.event(SECOND, Event::Home(&body));
+        assert!(this.actions().contains(&Action::Press(FIRST, button)), "{body:?}");
+    }
+    this.home(&[code::SET_UNIT, 1]);
+    assert_eq!(this.home(&[code::GET_UNIT])[3..], [1]);
+    this.home(&[code::SET_SOURCE, 9]);
+    assert_eq!(this.product.power(), Power::Standby);
 }

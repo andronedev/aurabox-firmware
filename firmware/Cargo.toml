@@ -20,6 +20,9 @@ codegen-units = 1
 product.opt-level = "z"
 board.opt-level = "z"
 ram.opt-level = "z"
+bluetooth.opt-level = "z"
+display.opt-level = "z"
+sensors.opt-level = "z"
 
 # The tests play minutes of music.
 [profile.test]

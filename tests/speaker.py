@@ -107,8 +107,9 @@ def make_chip(saved=b"", installed=False, flash=None, **options):
 
 
 def read_log(chip):
-    if chip.mu.mem_read(speaker_log.LOG, 4) != b"LOG1": return []  # not started yet
-    return speaker_log.read_log(bytes(chip.mu.mem_read(speaker_log.LOG, speaker_log.LOG_SIZE)))
+    log = speaker_log.place(chip.mu.mem_read(speaker_log.LOG_PLACE, 4))
+    if not log or chip.mu.mem_read(log, 4) != b"LOG1": return []  # not started yet
+    return speaker_log.read_log(bytes(chip.mu.mem_read(log, speaker_log.LOG_SIZE)))
 
 
 class World:
@@ -553,6 +554,34 @@ async def test_installed_a_long_hold_of_power_starts_it_once(world):
     await world.press(20, 1_300)
     await world.wait(500)
     assert not world.chip.is_lit(), "standby"
+
+
+async def test_installed_switched_off_it_leaves_its_alarm_to_the_clock(world):
+    ask = await home(world, await world.connect())
+    await ask(0x18, 26, 20, 11, 31, 0, 0, 30, 5)  # the last day of the year, just after midnight
+    await ask(0x43, 0, 0, 0, 0xFF)  # so the next midnight, and a minute before
+    world.chip.is_plugged, world.chip.battery_mv = False, 3400
+    await asyncio.wait([world.running])
+    low, middle, high = [value & 0x1FFF for value in world.chip.clock[3:6]]
+    assert world.chip.ended == "off" and all(value & 0x2000 for value in world.chip.clock[3:6])
+    assert (middle & 31, low >> 6, middle >> 5 & 31, high) == (23, 59, 31, 26 << 4 | 12), world.chip.clock
+
+
+async def test_the_alarm_rings_in_standby(world):
+    ask = await home(world, await world.connect())
+    await ask(0x18, 26, 20, 11, 26, 6, 59, 57, 7)
+    await ask(0x43, 7, 0, 0, 0xFF)
+    await ask(0xE0, 0)
+    await world.sees("SoundClosed", 1)
+    await world.wait(3_500)
+    begin = world.chip.now
+    assert world.chip.is_lit(), "the sun rises"
+    await world.wait(1_500)
+    heard = max(map(abs, world.sound(begin)))
+    assert 1_000 < heard < 3_000, heard
+    await world.press(20)
+    await world.wait(900)
+    assert world.chip.is_lit() and not world.chip.pin(34), "silent again"
 
 
 async def test_installed_its_end_is_a_restart(world):

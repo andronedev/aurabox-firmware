@@ -3,7 +3,7 @@
 use super::FRAME;
 use super::bands::MAX_BANDS;
 use super::channel::{Channel, INTENSITY, INTENSITY_INVERTED, NOISE};
-use crate::fixed::mul32;
+use crate::fixed::{divide, mul32, square_root};
 use crate::fixed::table::{power_4_3, round, sqrt};
 
 /// Fractional bits of the lines.
@@ -207,9 +207,9 @@ fn fill_with_noise(lines: &mut [i32], gain: i32, seed: &mut u32) {
         energy += (*line * *line) as u64;
     }
     // Four lines that are all close to zero stay lower than they should.
-    let norm = (energy.isqrt() as u32).max(1 << 14);
+    let norm = square_root(energy).max(1 << 14);
     let gain = Gain::new(gain, 29);
-    let mantissa = (((gain.mantissa as u64) << 14) / norm as u64) as i32;
+    let mantissa = divide((gain.mantissa as u64) << 14, norm) as i32;
     for line in lines {
         *line = shift_right(mul32(*line << 15, mantissa), gain.shift);
     }

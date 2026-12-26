@@ -23,6 +23,8 @@ struct Memory {
 
 #[unsafe(link_section = ".saved")]
 static MEMORY: Global<Memory> = Global::new(Memory { magic: 0, phones: [[0; 22]; 8] });
+/// Written before it is read.
+#[unsafe(link_section = ".page")]
 static PAGE_NOW: Global<[u8; PAGE]> = Global::new([0; PAGE]);
 
 pub struct Keeper {

@@ -247,13 +247,13 @@ impl Player {
     fn step(&mut self, input_rate: u32, target: u32, samples: usize) -> u32 {
         const MOST: i64 = 1 << 32 >> 9;
         // The packets come in bursts: only the length over about four seconds means something.
-        let weight = (samples as i64 * 16) / i64::from(self.output_rate / 256);
+        let weight = i64::from(samples as u32 * 16 / (self.output_rate / 256));
         let (now, average) = (i64::from(self.waiting()) << 8, i64::from(self.average));
         self.average = (average + (((now - average) * weight) >> 14)) as u32;
         let excess = (i64::from(self.average >> 8) - i64::from(target)).clamp(-(1 << 20), 1 << 20);
         // A line too long or too short by half asks for the most.
-        let correction = (excess * MOST * 2 / i64::from(target)).clamp(-MOST, MOST);
-        let exact = (u64::from(input_rate) << 32) / u64::from(self.output_rate);
+        let correction = (audio::divide((excess * MOST * 2).unsigned_abs(), target) as i64 * excess.signum()).clamp(-MOST, MOST);
+        let exact = audio::divide(u64::from(input_rate) << 32, self.output_rate);
         // The resampler counts in 65536ths of a sample; what is lost is far below a clock's error.
         ((exact as i64 + correction) >> 16) as u32
     }

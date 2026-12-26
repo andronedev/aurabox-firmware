@@ -34,6 +34,11 @@ impl<const N: usize> Presses<N> {
         Self { holds: [Hold { since: 0, is_held: false, is_done: false }; N], has_started: false }
     }
 
+    /// The buttons held now did what they had to: nothing more comes from them.
+    pub fn forget(&mut self) {
+        self.has_started = false;
+    }
+
     /// Buttons held together mean something else, and count for nothing here. Nor does
     /// the one that switched the box on, until it is released.
     pub fn update(&mut self, held: u8, now: u32) -> Option<(usize, Press)> {

@@ -6,6 +6,8 @@
 
 use display::{Canvas, Color, SIZE};
 
+use crate::clock::{Alarm, Date, Time};
+
 const START: u8 = 1;
 const END: u8 = 2;
 const ESCAPE: u8 = 3;
@@ -124,7 +126,7 @@ impl Message {
     }
 }
 
-/// The screens the original application can ask for.
+/// The screens. The original application knows the first eight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Clock,
@@ -135,10 +137,13 @@ pub enum View {
     Party,
     Rainbow,
     Countdown,
+    Pulse,
+    Fire,
+    Rain,
 }
 
 impl View {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::Clock,
         Self::Temperature,
         Self::Lamp,
@@ -147,14 +152,10 @@ impl View {
         Self::Party,
         Self::Rainbow,
         Self::Countdown,
+        Self::Pulse,
+        Self::Fire,
+        Self::Rain,
     ];
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Time {
-    pub hour: u8,
-    pub minute: u8,
-    pub second: u8,
 }
 
 /// Lets a picture be boxed in a command without an allocator.
@@ -164,7 +165,7 @@ pub enum Command {
     SetVolume(u8),
     GetVolume,
     GetPlaying,
-    SetTime(Time),
+    SetTime(Time, Date),
     /// 0 is off, 255 the brightest.
     SetBrightness(u8),
     Show(Canvas),
@@ -172,6 +173,16 @@ pub enum Command {
     SetView(View),
     GetView,
     SetLamp(Color),
+    SetAlarm(Alarm),
+    GetAlarm,
+    /// Minutes, 0 for none.
+    SetSleep(u8),
+    GetSleep,
+    SetFahrenheit(bool),
+    GetFahrenheit,
+    GetBattery,
+    GetSource,
+    Play(bool),
     // Ours.
     SetPower(bool),
     GetState,
@@ -187,16 +198,27 @@ pub enum Command {
 
 pub mod code {
     pub const ANSWER: u8 = 0x04;
+    pub const SET_SOURCE: u8 = 0x05;
     pub const SET_VOLUME: u8 = 0x08;
     pub const GET_VOLUME: u8 = 0x09;
+    pub const PLAY: u8 = 0x0A;
     pub const GET_PLAYING: u8 = 0x0B;
+    pub const GET_BATTERY: u8 = 0x10;
+    pub const SKIP: u8 = 0x12;
+    pub const GET_SOURCE: u8 = 0x13;
     pub const SET_TIME: u8 = 0x18;
     pub const SET_BRIGHTNESS: u8 = 0x32;
+    pub const GET_SLEEP: u8 = 0x3E;
+    pub const SET_SLEEP: u8 = 0x40;
+    pub const GET_ALARM: u8 = 0x42;
+    pub const SET_ALARM: u8 = 0x43;
     pub const SHOW: u8 = 0x44;
     pub const SET_VIEW: u8 = 0x45;
     pub const GET_VIEW: u8 = 0x46;
     pub const SET_LAMP: u8 = 0x47;
     pub const SHOW_FRAME: u8 = 0x49;
+    pub const SET_UNIT: u8 = 0x4C;
+    pub const GET_UNIT: u8 = 0x4D;
     // Ours, in a range where the original firmware has no command.
     pub const SET_POWER: u8 = 0xE0;
     pub const GET_STATE: u8 = 0xE1;
@@ -228,11 +250,30 @@ impl Command {
         let (command, data) = body.split_first()?;
         Some(match (*command, data) {
             (code::SET_VOLUME, [level, ..]) => Self::SetVolume(*level),
+            // Bluetooth, the only source, and the one that means off.
+            (code::SET_SOURCE, [0, ..]) => Self::SetPower(true),
+            (code::SET_SOURCE, [9, ..]) => Self::SetPower(false),
+            (code::GET_SOURCE, _) => Self::GetSource,
+            (code::PLAY, [on, ..]) => Self::Play(*on != 0),
+            (code::SKIP, [0, ..]) => Self::Previous,
+            (code::SKIP, [1, ..]) => Self::Next,
+            (code::SKIP, _) => Self::PlayPause,
+            (code::GET_BATTERY, _) => Self::GetBattery,
             (code::GET_VOLUME, _) => Self::GetVolume,
             (code::GET_PLAYING, _) => Self::GetPlaying,
-            (code::SET_TIME, &[_, _, _, _, hour, minute, second, ..]) if hour < 24 && minute < 60 && second < 60 => {
-                Self::SetTime(Time { hour, minute, second })
+            // The month counts from 0 and the weekday from Sunday, 1.
+            (code::SET_TIME, &[year, _, month, day, hour, minute, second, ref rest @ ..]) => {
+                let weekday = rest.first().map_or(0, |day| day.wrapping_sub(1) % 7);
+                Self::SetTime(Time::new(hour, minute, second)?, Date { year, month: month + 1, day, weekday })
             }
+            (code::SET_ALARM, &[hour, minute, scene, on, ..]) if hour < 24 && minute < 60 => {
+                Self::SetAlarm(Alarm { is_on: on != 0, hour, minute, scene: scene & 3 })
+            }
+            (code::GET_ALARM, _) => Self::GetAlarm,
+            (code::SET_SLEEP, &[minutes, _, on, ..]) => Self::SetSleep(if on == 0 { 0 } else { minutes }),
+            (code::GET_SLEEP, _) => Self::GetSleep,
+            (code::SET_UNIT, [unit, ..]) => Self::SetFahrenheit(*unit != 0),
+            (code::GET_UNIT, _) => Self::GetFahrenheit,
             (code::SET_BRIGHTNESS, [level, ..]) => Self::SetBrightness(*level),
             (code::SHOW, [_, _, _, _, pixels @ ..]) => Self::Show(read_picture(pixels)?),
             (code::SHOW_FRAME, [_, _, _, _, index, delay, pixels @ ..]) => {

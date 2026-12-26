@@ -2,8 +2,10 @@
 //! phones, scenes, and the commands of the original application and of the home.
 #![cfg_attr(not(test), no_std)]
 
+pub mod clock;
 pub mod control;
 pub mod kept;
+pub mod menu;
 pub mod phones;
 pub mod press;
 pub mod product;

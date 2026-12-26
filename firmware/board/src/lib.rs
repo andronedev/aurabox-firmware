@@ -10,6 +10,8 @@ mod shared;
 #[cfg(target_arch = "arm")]
 mod registers;
 #[cfg(target_arch = "arm")]
+pub mod clock;
+#[cfg(target_arch = "arm")]
 pub mod cpu;
 #[cfg(target_arch = "arm")]
 pub mod flash;
