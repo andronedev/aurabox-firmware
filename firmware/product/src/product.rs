@@ -836,6 +836,7 @@ impl Product {
             }
             Command::SetPower(on) => self.set_power(if on { Power::On } else { Power::Standby }),
             Command::GetState => answer(&self.state()),
+            Command::GetVersion => answer(&control::VERSION),
             Command::SetPairing(on) => self.set_pairing(on),
             Command::PlayPause => self.play_pause(),
             Command::Next => self.press(Button::Next),

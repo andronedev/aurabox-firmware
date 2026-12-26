@@ -42,6 +42,7 @@ A command is `code | data`. The answer is `04 | code | 55 | values`, or `04 | co
 |---|---|---|---|---|
 | `E0` | power | 0 standby, 1 on | | |
 | `E1` | reads the state | | 13 bytes, [below](#state) | |
+| `E8` | reads the version of the firmware | | major, minor, patch, then 1 for the build with calls. Refused by version 1.0.0-beta and by the original | |
 | `E2` | pairing | 0 closed, 1 open | | |
 | `E3` | play or pause | | | |
 | `E4`, `E5` | next, previous | | | |
@@ -72,7 +73,7 @@ A command is `code | data`. The answer is `04 | code | 55 | values`, or `04 | co
 | 11 | colour of the lamp, 1 to 7 |
 | 12 | bits 0 and 1: sound, as in `E6`. Bit 2: 1 when the clock shows 12 hours |
 
-Bytes 10 to 12 came after version 1.0.0-beta, which sends the first ten only.
+Bytes 10 to 12 came with version 1.1.0; 1.0.0-beta sends the first ten only.
 
 ### Screen
 

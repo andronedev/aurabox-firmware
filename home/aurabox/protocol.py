@@ -69,7 +69,7 @@ def sound(place: int) -> bytes:
     return bytes([0xE6, place])
 
 
-GET_STATE, PLAY_PAUSE, NEXT, PREVIOUS = b"\xe1", b"\xe3", b"\xe4", b"\xe5"
+GET_STATE, PLAY_PAUSE, NEXT, PREVIOUS, GET_VERSION = b"\xe1", b"\xe3", b"\xe4", b"\xe5", b"\xe8"
 
 
 @dataclass(frozen=True)

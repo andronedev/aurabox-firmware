@@ -196,6 +196,7 @@ pub enum Command {
     // Ours.
     SetPower(bool),
     GetState,
+    GetVersion,
     SetPairing(bool),
     PlayPause,
     Next,
@@ -238,7 +239,11 @@ pub mod code {
     pub const PREVIOUS: u8 = 0xE5;
     pub const SET_SOUND: u8 = 0xE6;
     pub const TUNE: u8 = 0xE7;
+    pub const GET_VERSION: u8 = 0xE8;
 }
+
+/// Of the firmware, as in `Cargo.toml`, then 1 for the build with phone calls.
+pub const VERSION: [u8; 4] = [1, 1, 0, cfg!(feature = "calls") as u8];
 
 const DONE: u8 = 0x55;
 const REFUSED: u8 = 0xAA;
@@ -294,6 +299,7 @@ impl Command {
             (code::SET_LAMP, [color, ..]) => Self::SetLamp(read_color(*color)?),
             (code::SET_POWER, [on @ (0 | 1)]) => Self::SetPower(*on == 1),
             (code::GET_STATE, []) => Self::GetState,
+            (code::GET_VERSION, []) => Self::GetVersion,
             (code::SET_PAIRING, [on @ (0 | 1)]) => Self::SetPairing(*on == 1),
             (code::PLAY_PAUSE, []) => Self::PlayPause,
             (code::NEXT, []) => Self::Next,
@@ -328,6 +334,12 @@ mod tests {
     fn unframe(bytes: &[u8]) -> Vec<Vec<u8>> {
         let mut deframer = Deframer::new();
         bytes.iter().filter_map(|byte| deframer.push(*byte).map(<[u8]>::to_vec)).collect()
+    }
+
+    #[test]
+    fn the_version_is_the_one_of_the_release() {
+        let [major, minor, patch, _] = VERSION;
+        assert_eq!(format!("{major}.{minor}.{patch}"), env!("CARGO_PKG_VERSION"));
     }
 
     #[test]
