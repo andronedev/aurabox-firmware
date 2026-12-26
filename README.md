@@ -12,11 +12,11 @@
 
 *Drawn by the firmware's own code, listening to a small tune.*
 
-**[Install](docs/install.md)** · **[Use](docs/speaker.md)** · **[Protocol](docs/protocol.md)** · **[Download](https://github.com/andronedev/aurabox-firmware/releases)**
+**[Install](docs/install.md)** · **[Use](docs/speaker.md)** · **[Protocol](docs/protocol.md)** · **[Download](https://github.com/andronedev/aurabox-firmware/releases)** · **[Android app](https://github.com/andronedev/aurabox-android)**
 
 </div>
 
-The Aurabox came out in 2015. This firmware, written in Rust from scratch, replaces the one it was sold with. The box works alone: no account, no application.
+The Aurabox came out in 2015. This firmware, written in Rust from scratch, replaces the one it was sold with. The box works alone, with no account; an [Android application](#the-android-application), open too, puts it in your hand.
 
 | | |
 |---|---|
@@ -26,6 +26,19 @@ The Aurabox came out in 2015. This firmware, written in Rust from scratch, repla
 | **Always ready** | wakes by itself for a phone, a cable, the alarm or a command |
 | **Private** | the default build does not contain the code that opens the microphone |
 | **Open** | a documented protocol, and a [player for Music Assistant](home/README.md) |
+
+## The Android application
+
+[![Fire, a drawing, the settings and the clock, in the application](docs/images/app.png)](https://github.com/andronedev/aurabox-android)
+
+What the box shows, the phone shows, and takes its colour.
+
+- Swipe through the views, play, skip, set the volume
+- **Paint on the LEDs**, live on the box, and keep your drawings
+- Lamp, brightness, bass, alarm and sleep timer on one page
+- Says when a new firmware is out. No account, no tracking, no microphone, no position
+
+**[Download the APK](https://github.com/andronedev/aurabox-android/releases)** · [Source](https://github.com/andronedev/aurabox-android) · Android 8 or later, a beta as well. It has a demo, to look around without a box.
 
 > [!WARNING]
 > **Version 1 is a beta.** It is installed on one real box, its author's. Save the original firmware first: the guide starts with that, and it can be put back. [What has been tried, and where](docs/tests.md).
@@ -82,6 +95,7 @@ From 110 Hz to 8 kHz, ours stays 0.8 dB from the goal on average, the original 2
 | Views | 8 | the same, and **song, pulse, fire and rain** |
 | Title, artist and time of the song | not studied | **yes**, when the phone gives them |
 | Settings without an application | not studied | all in a **menu** on the box |
+| Application | Divoom's | [ours](https://github.com/andronedev/aurabox-android), open source, for Android |
 | Alarm | once, 60 s | every day, sunrise, growing ring, snooze |
 | Sleep timer | stops at once | fades out |
 | Phone calls | yes | in a separate build |
