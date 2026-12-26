@@ -1,4 +1,6 @@
+aiosendspin[server]==10.2.1
 bumble
 capstone
+numpy
 pyusb
 unicorn
