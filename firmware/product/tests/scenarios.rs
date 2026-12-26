@@ -247,6 +247,19 @@ fn the_original_application_still_works() {
 }
 
 #[test]
+fn a_phone_with_the_application_stays_a_phone() {
+    let mut this = Box::knowing(&[PHONE]);
+    this.connect(FIRST, PHONE);
+    for body in [&[code::GET_VERSION][..], &[code::GET_STATE], &[code::SET_SOUND, 0]] {
+        this.product.event(FIRST, Event::Serial(product::control::Message::new(body).framed().as_bytes()));
+    }
+    this.actions();
+    this.hold(PLAY, 80);
+    let actions = this.actions();
+    assert!(actions.iter().any(|action| matches!(action, Action::Press(FIRST, _))), "its music starts: {actions:?}");
+}
+
+#[test]
 fn the_home_reads_the_state_of_the_box() {
     let mut this = Box::knowing(&[PHONE]);
     this.connect(SECOND, HOME);

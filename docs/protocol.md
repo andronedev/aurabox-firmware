@@ -16,6 +16,7 @@ Everything another device can ask the box, with our firmware. It is written for 
 - Every way needs a paired and encrypted link. Pairing has no code: hold **play** one second, or send `E2 01`; it stays open 3 minutes. A device that is not paired is refused outside of it.
 - 8 devices are remembered; a ninth takes the place of the one unused for longest. 2 can be connected at a time.
 - The box is found under the name `AuraBox`.
+- A device that opens the own channel is taken for the home: music buttons never go to it, and standby does not disconnect it. All others are phones.
 - In standby the box still listens: connect and send `E0 01`.
 
 ### From Linux

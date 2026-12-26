@@ -8,7 +8,7 @@ use display::{Canvas, Color, Packed, SIZE};
 use sensors::{BUTTONS, Debounce, Key, battery_level};
 
 use crate::clock::{Alarm, Clock, Date, SLEEPS, Time};
-use crate::control::{self, Command, Deframer, Message, View, code};
+use crate::control::{self, Command, Deframer, Message, View};
 use crate::hearing::{Hearing, Loudness};
 use crate::kept::Settings;
 use crate::menu::{self, Menu, Repeat, Values};
@@ -739,7 +739,7 @@ impl Product {
                     if let Some(command) = self.deframers[i].push(*byte) {
                         let length = command.len();
                         body[..length].copy_from_slice(command);
-                        let answer = self.obey(link, &body[..length]);
+                        let answer = self.obey(&body[..length]);
                         self.act(Action::SendSerial(link, answer));
                     }
                 }
@@ -747,7 +747,7 @@ impl Product {
             Event::HomeOpened => peer.is_home = true,
             Event::HomeClosed => peer.is_home = false,
             Event::Home(body) => {
-                let answer = self.obey(link, body);
+                let answer = self.obey(body);
                 self.act(Action::SendHome(link, answer));
             }
             #[cfg(feature = "calls")]
@@ -785,7 +785,7 @@ impl Product {
     }
 
     /// Executes a command and returns its answer.
-    fn obey(&mut self, link: LinkId, body: &[u8]) -> Message {
+    fn obey(&mut self, body: &[u8]) -> Message {
         let Some(name) = body.first().copied() else { return control::refused(0) };
         let Some(command) = Command::read(body) else { return control::refused(name) };
         let mut values = [0; 13];
@@ -846,12 +846,6 @@ impl Product {
                 self.show(Overlay::Sound);
             }
             Command::Tune(place, values) => self.act(Action::Tune(place, values)),
-        }
-        if name >= code::SET_POWER
-            && let Some(peer) = self.peers.get_mut(usize::from(link.0))
-        {
-            // Only the home speaks these.
-            peer.is_home = true;
         }
         control::accepted(name, &values[..length])
     }

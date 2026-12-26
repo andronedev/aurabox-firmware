@@ -136,7 +136,7 @@ The chip has 160 KB, and the program lives in it whole.
 | up to `0x826F00` | stack, on the boot ROM's |
 | `0x827000` | buffers of the serial port, the sound, the recorder |
 
-It is nearly full. The tests fail when less than 600 bytes of stack were never used; the lowest seen is 1308, and 712 with calls.
+It is nearly full. The tests fail when less than 600 bytes of stack were never used; the lowest seen is 1472, and 928 with calls.
 
 ## Tested in a simulated box
 
