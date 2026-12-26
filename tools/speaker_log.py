@@ -2,8 +2,7 @@
 import re, struct
 from pathlib import Path
 
-LOG_PLACE, LOG_SIZE = 0x800800, 8 + 126 * 8
-TURNING = 60  # entries at the end that turn once the log is full
+LOG_PLACE, LOG_SIZE = 0x800800, 16 + 126 * 8  # at most
 SAVED, SAVED_SIZE = 0x803E00, 0xC0
 SOURCE = Path(__file__).parent.parent / "firmware/ram/src/bin/speaker/log.rs"
 FAULTS = {"RadioFault": ("silent", "no patch in the flash"), "SoundFault": (None, "opening", "changing rate"),
@@ -25,13 +24,14 @@ def place(word):
 
 def read_log(data):
     """The entries as (hundredths of a second, name, value)."""
-    magic, count = struct.unpack_from("<4sI", data)
-    if magic != b"LOG1": raise RuntimeError("the program left no log")
-    known, most = names(), (len(data) - 8) // 8
-    entries = list(struct.iter_unpack("<2I", data[8:8 + 8 * min(count, most)]))
+    magic, count, most, turning = struct.unpack_from("<4s3I", data)
+    if magic != b"LOG2": raise RuntimeError("the program left no log")
+    known = names()
+    entries = list(struct.iter_unpack("<2I", data[16:16 + 8 * min(count, most)]))
+    # Once full, the end of the log turns.
     if count > most:
-        start = most - TURNING
-        oldest = start + (count - start) % TURNING
+        start = most - turning
+        oldest = start + (count - start) % turning
         entries = entries[:start] + entries[oldest:] + entries[start:oldest]
     return [(moment >> 8, known.get(moment & 0xFF), value) for moment, value in entries]
 

@@ -7,3 +7,6 @@ publish.workspace = true
 [dependencies]
 audio = { path = "../audio" }
 bluetooth = { path = "../bluetooth" }
+
+[features]
+calls = ["bluetooth/calls"]

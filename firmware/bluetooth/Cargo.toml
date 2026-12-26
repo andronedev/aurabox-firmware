@@ -3,3 +3,7 @@ name = "bluetooth"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+
+[features]
+# The hands-free profile. Without it the box refuses every voice link.
+calls = []

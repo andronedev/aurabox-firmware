@@ -343,6 +343,28 @@ pub fn sunrise(time: Option<Time>, has_12_hours: bool, age: u32) -> Canvas {
     })
 }
 
+/// A handset: it moves while it rings, and a red dot tells that the microphone works.
+#[cfg(feature = "calls")]
+pub fn call(call: bluetooth::calls::Call, age: u32, is_heard: bool) -> Canvas {
+    use bluetooth::calls::Call;
+    let color = match call {
+        Call::Active => Color::Green,
+        Call::Outgoing => Color::Cyan,
+        _ => Color::White,
+    };
+    let handset = draw(&HANDSET, color);
+    // Two short trembles, then a rest.
+    let is_moving = call == Call::Incoming && age % 2_000 < 800 && age / 80 % 2 == 1;
+    let mut canvas =
+        if is_moving { Canvas::from_fn(|x, y| if x < 9 { handset.get(x + 1, y) } else { Color::Black }) } else { handset };
+    if is_heard {
+        for (x, y) in [(8, 0), (9, 0), (8, 1), (9, 1)] {
+            canvas.set(x, y, Color::Red);
+        }
+    }
+    canvas
+}
+
 // The menu.
 
 /// `now` makes what is being changed blink.
@@ -436,6 +458,20 @@ fn sleep(place: u8) -> Canvas {
 }
 
 // The drawings.
+
+#[cfg(feature = "calls")]
+const HANDSET: Icon = icon([
+    b"..##......",
+    b".####.....",
+    b".####.....",
+    b".###......",
+    b".###......",
+    b"..###.....",
+    b"..####.##.",
+    b"...######.",
+    b"....#####.",
+    b"......##..",
+]);
 
 const BLUETOOTH: Icon = icon([
     b"....#.....",

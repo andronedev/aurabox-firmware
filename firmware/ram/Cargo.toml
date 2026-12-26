@@ -26,3 +26,7 @@ display = { path = "../display" }
 player = { path = "../player" }
 product = { path = "../product" }
 sensors = { path = "../sensors" }
+
+[features]
+# Phone calls, and the microphone they need.
+calls = ["bluetooth/calls", "board/microphone", "player/calls", "product/calls"]

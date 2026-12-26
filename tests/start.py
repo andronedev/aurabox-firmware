@@ -4,7 +4,7 @@ Needs unicorn, capstone and the backup in dumps/. The original runs for real, it
 map included: only the transfers of its flash controller are done for it.
 Usage: start.py [part of a case]
 """
-import struct, subprocess, sys, time
+import os, struct, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -145,7 +145,7 @@ class Box:
 
 
 def installed(broken=lambda flash: None):
-    flash = bytearray(image.installed(next((ROOT / "dumps").glob("flash-*-a.bin")).read_bytes()))
+    flash = bytearray(image.installed(next((ROOT / "dumps").glob("flash-*-a.bin")).read_bytes(), HAS_CALLS))
     broken(flash)
     return flash
 
@@ -161,13 +161,14 @@ def erase(*blocks):
     return act
 
 
+HAS_CALLS = os.environ.get("CALLS") == "1"
 HOOKED, ALL_OURS = (image.PATCHED, image.PATCHED + image.BLOCK), (image.START, image.END)
 
 
 def ours_starts(is_plugged):
     box = Box(installed(), is_plugged)
     assert box.start() == OURS, hex(box.reached)
-    program = (image.BUILT / "speaker.bin").read_bytes()
+    program = (image.BUILT / image.name(HAS_CALLS)).read_bytes()
     assert box.mu.mem_read(OURS, len(program)) == program and box.mu.mem_read(0x803EC0, 4) == b"FLSH"
     assert box.mu.mem_read(0x803EC4, 316) == box.flash[image.START + image.LOAD:][:316], "for a new start after a crash"
     # The state USB boot leaves, where the program has run until now.

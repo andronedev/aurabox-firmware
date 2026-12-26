@@ -3,6 +3,9 @@
     install.py check     read the whole flash and say what is in it; writes nothing
     install.py rehearse  write a free block, then the original over itself: the way back works
     install.py install   our firmware, then the hook that starts it
+    install.py install --with-calls
+                         the same with phone calls. This one can open the microphone,
+                         during a call only; the other does not contain the code to do so
     install.py restore   the original, exactly as it was
 
 Needs the verified backup in dumps/. Only the blocks named in image.py are ever written:
@@ -117,11 +120,12 @@ def check(box, original):
     """Returns whether the flash holds the original, but for its own settings."""
     flash = read_all(box)
     changed = [a for a in differences(flash, original) if not is_original_settings(a)]
-    ours = [a for a in differences(flash, image.installed(original)) if not is_original_settings(a) and not a >= image.SETTINGS]
+    ours = [has_calls for has_calls in (False, True)
+            if all(is_original_settings(a) or a >= image.SETTINGS for a in differences(flash, image.installed(original, has_calls)))]
     if not changed:
         print("the original firmware, exactly as in the backup")
-    elif not ours:
-        print("our firmware, whole, in this version")
+    elif ours:
+        print("our firmware, whole, in this version,", "with phone calls" if ours[0] else "without microphone")
     else:
         print("neither the original nor this version of ours. Blocks changed from the original:",
               ", ".join(hex(a) for a in changed))
@@ -151,10 +155,10 @@ def rehearse(box, original):
     print("THE WAY BACK WORKS. Now switch the box off and on: it has to start as it always did.")
 
 
-def install(box, original):
+def install(box, original, has_calls=False):
     check_before(box, original)
     print("1. the program, in the free part of the flash")
-    ours = image.ours()
+    ours = image.ours(has_calls)
     if read_all(box, image.PATCHED & -READ, (image.PATCHED & -READ) + READ)[image.PATCHED % READ:][:image.BLOCK] != original[image.PATCHED:][:image.BLOCK]:
         # An update that is cut has to leave a box that starts: the original, meanwhile.
         write_blocks(box, blocks_of(original, [image.PATCHED]))
@@ -178,17 +182,17 @@ COMMANDS = {"check": check, "rehearse": rehearse, "install": install, "restore":
 
 
 def main():
-    if len(sys.argv) != 2 or sys.argv[1] not in COMMANDS:
+    name, options = (sys.argv + [""])[1], sys.argv[2:]
+    if name not in COMMANDS or options not in ([], ["--with-calls"] if name == "install" else []):
         sys.exit(__doc__)
-    name = sys.argv[1]
     try:
         original = backup()
-        image.installed(original)
+        image.installed(original, bool(options))
     except (RuntimeError, OSError) as e:
         sys.exit(f"stopped, nothing was written: {e}")
     dev = connect()
     try:
-        COMMANDS[name](Writer(dev, 0x03, 0x82), original)
+        COMMANDS[name](Writer(dev, 0x03, 0x82), original, *map(bool, options))
     except (RuntimeError, usb.core.USBError) as e:
         sys.exit(f"\nstopped: {e}\n{WAY_BACK}")
     finally:

@@ -196,6 +196,8 @@ extern "C" fn normal_interrupt() -> u32 {
     if time::take_tick() {
         IN_A_ROW.set(0);
         sound::feed();
+        #[cfg(feature = "microphone")]
+        crate::microphone::listen();
         uart::tick();
     }
     rescue::is_hung().into()

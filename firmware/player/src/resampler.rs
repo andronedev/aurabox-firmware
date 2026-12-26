@@ -24,7 +24,7 @@ impl Resampler {
 
     /// Input samples per output sample, in 65536ths.
     pub fn set_step(&mut self, step: u32) {
-        self.step = step.clamp(ONE / 4, ONE * 4);
+        self.step = step.clamp(ONE / 8, ONE * 4);
     }
 
     /// Returns how much input was used and how much output was made.

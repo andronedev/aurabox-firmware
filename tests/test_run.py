@@ -68,7 +68,7 @@ class Speaker(Fake):
             names = {name: number for number, name in speaker_log.names().items()}
             entries = [(200 << 8 | names["RadioStarted"], 2097), (900 << 8 | names["Ended"], 0)]
             self.ram[speaker_log.LOG_PLACE] = struct.pack("<I", 0x825000)
-            self.ram[0x825000] = b"LOG1" + struct.pack("<5I", 2, *(value for entry in entries for value in entry))
+            self.ram[0x825000] = b"LOG2" + struct.pack("<7I", 2, 126, 30, *(value for entry in entries for value in entry))
 
 
 run_ram.OUT = Path(tempfile.mkdtemp())

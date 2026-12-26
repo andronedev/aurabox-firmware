@@ -29,6 +29,7 @@ PINS_PLUG, PINS_20, PINS_LOW = 0x400098, 0x40009C, 0x4000BC
 ADC_START, ADC_RESULT, ADC_INPUT = 0x400064, 0x400070, 0x400094
 CLOCK_BUS, CLOCK_VALUE = 0x400020, 0x400024
 BUFFERS, SOUND_LEVELS, SOUND_USERS, UART_USERS, IN_USE, UART_LEVELS = (0x410000 + o for o in (0, 0x10, 0x20, 0x28, 0x2C, 0x30))
+RECORDER_USERS = SOUND_USERS
 UART, UART_STATUS, UART_COUNTS, UART_SETUP = 0x436000, 0x436004, 0x436008, 0x43600C
 SOUND, SOUND_FORMAT = 0x480000, 0x480004
 FLASH, FLASH_STATUS, FLASH_COUNT, FLASH_SEND, FLASH_RECEIVE = 0x4A0000, 0x4A0004, 0x4A000C, 0x4A0018, 0x4A001C
@@ -52,7 +53,8 @@ SETTINGS, ORIGIN, FROM_FLASH = range(0x1FE000, 0x200000), 0x803EC0, b"FLSH"
 NO_MICROPHONE = {MICROPHONE: (0x1000, 0), RECORDER: (0x7C000140, 0x03C00017), HEADPHONE: (0xC000, 0),
                  CLOCKS: (0x1000, 0x02000000), GATES: (0, 0x40), 0x400058: (0, 0x04000000)}
 
-SEND_BUFFER, RECEIVE_BUFFER, SOUND_BUFFER = 0x827100, 0x827180, 0x827200
+SEND_BUFFER, RECEIVE_BUFFER, SOUND_BUFFER, VOICE_BUFFER = 0x827100, 0x827180, 0x827200, 0x827400
+RECORDER_CONTROL, RECORDER_START = 0x490000, 0x400028
 CLOCK, DATA = [6, 49, 38], [50, 48, 1]
 PRESSED_HIGH = {20: True, 2: True, 0: False, 15: False, 16: False}
 
@@ -108,6 +110,9 @@ class Chip:
         # The converter: samples that reached the speaker, and when.
         self.level, self.next_block, self.play_place, self.heard, self.dry = 0, None, 0, [], 0
         self.idle, self.deepest = 0.0, STACK
+        # The recorder: only a test of phone calls lets it run. `says(time)` is what is said there.
+        self.may_record, self.says, self.next_piece, self.voice_level = False, lambda us: 0, None, 0
+        self.voice_place = self.voice_read = self.voice_lost = 0
         mu = self.mu = Uc(UC_ARCH_ARM, UC_MODE_ARM)
         mu.ctl_set_cpu_model(UC_CPU_ARM_926)
         mu.mem_map(0, 0x8000)
@@ -122,6 +127,7 @@ class Chip:
         mu.hook_add(UC_HOOK_MEM_READ, self.on_read, begin=0x400000, end=0x4FFFFF)
         mu.hook_add(UC_HOOK_MEM_WRITE, self.on_write, begin=0x400000, end=0x4FFFFF)
         mu.hook_add(UC_HOOK_MEM_READ, self.on_buffer_read, begin=RECEIVE_BUFFER, end=RECEIVE_BUFFER + 127)
+        mu.hook_add(UC_HOOK_MEM_READ, self.on_voice_read, begin=VOICE_BUFFER, end=VOICE_BUFFER + 511)
         mu.hook_add(UC_HOOK_MEM_WRITE, self.on_sound_write, begin=SOUND_BUFFER, end=SOUND_BUFFER + 511)
         mu.hook_add(UC_HOOK_MEM_INVALID, self.on_invalid)
         mu.hook_add(UC_HOOK_INTR, self.on_exception)
@@ -159,7 +165,7 @@ class Chip:
             pins = [20] if address == PINS_20 else [2, 0, 15, 16]
             if address == PINS_LOW and ~regs[IN_A] & 0x18005: self.wrong("a button that is not an input")
             v = sum(1 << b for b in pins if (b in self.held) == PRESSED_HIGH[b])
-        elif address == SOUND_LEVELS: self.play(); v = self.level << 4
+        elif address == SOUND_LEVELS: self.play(); self.record(); v = self.level << 4 | self.voice_level << 8
         elif address == UART_LEVELS: v = 0
         elif address == UART_STATUS: v = self.regs[address] & ~(1 << 19) | (self.now >= self.sending_until) << 19
         elif address == UART_COUNTS: self.arrive(); v = self.words << 13 | self.rest << 23
@@ -175,6 +181,7 @@ class Chip:
                 self.flash_command[1:4] = (start + 4).to_bytes(3, "big")
         elif address == CLOCK_VALUE: v = self.clock[self.regs[CLOCK_BUS] >> 14 & 7]
         elif address == DIVIDER: v = regs[DIVIDER] & ~0x100
+        elif self.may_record and address in (RECORDER_CONTROL, RECORDER_START): v = regs.get(address, 3)
         elif address in regs: v = regs[address]
         else: self.wrong(f"read of {address:#x}"); v = 0
         uc.mem_write(address, struct.pack("<I", v & 0xFFFFFFFF))
@@ -184,9 +191,10 @@ class Chip:
         self.polls = 0
         value &= 0xFFFFFFFF
         old = self.regs.get(address, 0)
-        if address & ~0xFFFF == 0x490000 or address == 0x400028: self.wrong("the recorder was touched")
+        if self.may_record and address in (RECORDER_CONTROL, RECORDER_START): pass
+        elif address & ~0xFFFF == 0x490000 or address == 0x400028: self.wrong("the recorder was touched")
         elif address in READ_ONLY or address not in self.regs: self.wrong(f"write to {address:#x}")
-        if address in NO_MICROPHONE:
+        if address in NO_MICROPHONE and not self.may_record:
             zero, one = NO_MICROPHONE[address]
             if value & zero or ~value & old & one: self.wrong(f"microphone bits: {address:#x} = {value:#x}")
         self.regs[address] = value
@@ -412,6 +420,39 @@ class Chip:
     def on_buffer_read(self, uc, access, address, size, value, _):
         if size != 4: self.wrong("the receive buffer is read by words")
         self.unread.discard((address - RECEIVE_BUFFER) // 4)
+
+    # The microphone.
+
+    def is_recording(self):
+        """Everything the original sets before the samples come."""
+        regs = self.regs
+        return (regs[RECORDER] & 0x40000140 == 0x40000140 and regs[RECORDER] & 0x03C00014 == 0x02800000
+                and regs[MICROPHONE] & 0x1000 and regs[CLOCKS] & 0x02801000 == 0x00801000 and not regs[GATES] & 0x40
+                and regs.get(RECORDER_CONTROL, 0) & 0xC003 == 0x8003 and regs.get(RECORDER_START, 0) & 3 == 2
+                and regs[RECORDER_USERS] & 0x1F == 0x18 and regs[IN_USE] & 4 and not regs[0x400058] & 0x04000000)
+
+    def is_microphone_off(self):
+        return not self.is_recording() and all(
+            not self.regs[address] & zero and self.regs[address] & one == START.get(address, 0) & one
+            for address, (zero, one) in NO_MICROPHONE.items() if address != 0x400058)
+
+    def record(self):
+        if not self.is_recording(): self.next_piece, self.voice_level = None, 0; return
+        sample = 512 * ((self.regs[CLOCKS] >> 4 & 0xFF) + 1) / self.converter_mhz
+        if self.next_piece is None: self.next_piece, self.voice_place, self.voice_read = self.now + 32 * sample, 0, 0
+        while self.next_piece <= self.now:
+            said = [int(self.says(self.next_piece + (i - 32) * sample)) for i in range(32)]
+            if self.voice_level == 8: self.voice_lost += 1
+            else:
+                self.mu.mem_write(VOICE_BUFFER + 64 * self.voice_place, struct.pack("<32h", *said))
+                self.voice_place, self.voice_level = (self.voice_place + 1) % 8, self.voice_level + 1
+            self.next_piece += 32 * sample
+
+    def on_voice_read(self, uc, access, address, size, value, _):
+        if size != 4 or (address - VOICE_BUFFER) // 4 != self.voice_read: self.wrong("the microphone is read in order, by words")
+        if not self.voice_level: self.wrong("read more than was said")
+        self.voice_read = (self.voice_read + 1) % 128
+        if self.voice_read % 16 == 0: self.voice_level -= 1
 
     # The sound.
 

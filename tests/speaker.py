@@ -1,13 +1,14 @@
 """Run the real speaker program in the emulated box, with a simulated radio and phone.
 
-Needs unicorn and bumble. Usage: speaker.py [part of a test name]
+Needs unicorn and bumble. Usage: [CALLS=1] speaker.py [part of a test name]
+CALLS=1 tests the firmware that takes phone calls.
 """
-import asyncio, logging, math, os, random, re, struct, subprocess, sys, time
+import asyncio, cmath, dataclasses, logging, math, os, random, re, struct, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "tools"))
-from bumble import a2dp, avdtp, core, hci, l2cap, rfcomm
+from bumble import a2dp, avdtp, core, hci, hfp, l2cap, rfcomm
 from bumble.device import Device
 from bumble.host import Host
 from bumble.link import LocalLink
@@ -17,10 +18,12 @@ from unicorn.arm_const import UC_ARM_REG_CPSR
 
 import image, speaker_log
 from bluetooth import BOX, PHONE, Radio, Trust
-from chip import FROM_FLASH, IN_A, ORIGIN, PROCESSOR, STACK, START, Chip
+from chip import FROM_FLASH, IN_A, NO_MICROPHONE, ORIGIN, PROCESSOR, STACK, START, VOICE_BUFFER, Chip
 
 ROOT = Path(__file__).parent.parent
-PROGRAM = ROOT / "firmware/target/speaker.bin"
+# With phone calls, or the one that has no microphone.
+HAS_CALLS = os.environ.get("CALLS") == "1"
+PROGRAM = ROOT / "firmware/target" / image.name(HAS_CALLS)
 ENTRY = 0x804040
 LIMIT = 100  # seconds; a test takes about ten on a computer at rest
 SPARE = 0x803F80  # RAM that a program run from RAM does not use
@@ -43,7 +46,7 @@ class Realtek:
     def __init__(self, chip, forward):
         self.chip, self.forward, self.buffer = chip, forward, b""
         self.speed, self.pieces, self.is_patched, self.noise = 115200, [], False, 0
-        self.reset_until = None
+        self.reset_until, self.voice = None, []
         chip.radio = self.receive
 
     def receive(self, data, baud):
@@ -53,8 +56,8 @@ class Realtek:
         self.buffer += data
         while len(self.buffer) >= 4:
             kind = self.buffer[0]
-            if kind not in (1, 2): self.chip.wrong(f"the radio received {self.buffer[:8].hex()}"); self.buffer = b""; return
-            length = 4 + self.buffer[3] if kind == 1 else 5 + int.from_bytes(self.buffer[3:5], "little") if len(self.buffer) >= 5 else 5
+            if kind not in (1, 2, 3): self.chip.wrong(f"the radio received {self.buffer[:8].hex()}"); self.buffer = b""; return
+            length = 4 + self.buffer[3] if kind in (1, 3) else 5 + int.from_bytes(self.buffer[3:5], "little") if len(self.buffer) >= 5 else 5
             if len(self.buffer) < length: return
             packet, self.buffer = self.buffer[:length], self.buffer[length:]
             self.packet(packet)
@@ -64,7 +67,8 @@ class Realtek:
 
     def packet(self, packet):
         opcode = packet[1:3]
-        if self.is_patched: self.forward(packet)
+        if packet[0] == 3: self.voice.append((self.chip.now, packet))
+        elif self.is_patched: self.forward(packet)
         elif opcode == b"\x03\x0c": self.reset_until = self.chip.now + 65_000  # about what the box showed
         elif opcode == b"\x01\x10": self.answer(opcode, bytes([0, 6, 0x11, 0x22, 6, 0x5D, 0, 0x61, 0x87]))
         elif opcode == b"\x17\xfc":
@@ -96,7 +100,7 @@ class Realtek:
 
 def make_chip(saved=b"", installed=False, flash=None, **options):
     flash = bytearray(flash or make_flash())
-    ours = image.ours()
+    ours = image.ours(HAS_CALLS)
     for address, block in ours.items() if installed else (): flash[address:address + len(block)] = block
     chip = Chip(PROGRAM.read_bytes(), ENTRY, ENTRY, flash, **options)
     chip.mu.mem_write(speaker_log.SAVED, saved.ljust(0x100, b"\0"))
@@ -108,7 +112,7 @@ def make_chip(saved=b"", installed=False, flash=None, **options):
 
 def read_log(chip):
     log = speaker_log.place(chip.mu.mem_read(speaker_log.LOG_PLACE, 4))
-    if not log or chip.mu.mem_read(log, 4) != b"LOG1": return []  # not started yet
+    if not log or chip.mu.mem_read(log, 4) != b"LOG2": return []  # not started yet
     return speaker_log.read_log(bytes(chip.mu.mem_read(log, speaker_log.LOG_SIZE)))
 
 
@@ -584,6 +588,185 @@ async def test_the_alarm_rings_in_standby(world):
     assert world.chip.is_lit() and not world.chip.pin(34), "silent again"
 
 
+async def ring(world, connection):
+    """The phone finds the hands-free port, and says that someone calls."""
+    port, _, features = await hfp.find_hf_sdp_record(connection)
+    assert features == hfp.HfSdpFeature.REMOTE_VOLUME_CONTROL, features
+    states = [hfp.AgIndicatorState.service(), hfp.AgIndicatorState.call(), hfp.AgIndicatorState.callsetup()]
+    protocol = hfp.AgProtocol(await (await rfcomm.Client(connection).start()).open_dlc(port), hfp.AgConfiguration(
+        supported_ag_features=[], supported_ag_indicators=states, supported_hf_indicators=[],
+        supported_ag_call_hold_operations=[], supported_audio_codecs=[hfp.AudioCodec.CVSD]))
+    protocol.asked = []
+    protocol.on(protocol.EVENT_ANSWER, lambda: protocol.asked.append("answer"))
+    protocol.on(protocol.EVENT_HANG_UP, lambda: protocol.asked.append("hang up"))
+    for _ in range(100):
+        if protocol.indicator_report_enabled: break
+        await world.wait(20)
+    protocol.update_ag_indicator(hfp.AgIndicator.CALL_SETUP, 1)
+    await world.sees("Call", 1)
+    return protocol
+
+
+def end_call(protocol):
+    protocol.update_ag_indicator(hfp.AgIndicator.CALL, 0)
+    protocol.update_ag_indicator(hfp.AgIndicator.CALL_SETUP, 0)
+
+
+async def open_voice(world, connection):
+    world.chip.may_record = True
+    ask_for_voice(world, connection)
+    await world.sees("Voice", 1)
+    return next(iter(world.radio.sco_links.values())).handle
+
+
+def ask_for_voice(world, connection):
+    world.phone_radio.on_hci_enhanced_setup_synchronous_connection_command(
+        hci.HCI_Enhanced_Setup_Synchronous_Connection_Command(**{
+            name: getattr(connection, "handle", 0) if name == "connection_handle" else 0
+            for name in VOICE_TERMS} | {"transmit_coding_format": hci.CodingFormat(hci.CodecID.CVSD),
+            "receive_coding_format": hci.CodingFormat(hci.CodecID.CVSD),
+            "input_coding_format": hci.CodingFormat(hci.CodecID.LINEAR_PCM),
+            "output_coding_format": hci.CodingFormat(hci.CodecID.LINEAR_PCM)}))
+
+
+PLAY, LIGHT = 16, 2
+VOICE_TERMS = [field.name for field in dataclasses.fields(hci.HCI_Enhanced_Setup_Synchronous_Connection_Command)
+               if field.init and field.name != "parameters"]
+
+
+async def talk(world, handle, ms, says):
+    """The other side of the call: 60 bytes each 3.75 ms."""
+    begin = world.chip.now
+    for n in range(int(ms / 3.75)):
+        samples = [int(says((30 * n + i) / 8000)) for i in range(30)]
+        world.chip.receive(struct.pack("<BHB30h", 3, handle, 60, *samples))
+        while world.chip.now < begin + (n + 1) * 3750: await world.wait(1)
+
+
+def loudness(samples, hertz, rate):
+    """The amplitude of one tone."""
+    turn = [cmath.exp(-2j * math.pi * hertz * i / rate) for i in range(len(samples))]
+    return 2 * abs(sum(a * b for a, b in zip(samples, turn))) / len(samples)
+
+
+def microphone(world, since):
+    packets = [packet for t, packet in world.realtek.voice if t >= since]
+    assert all(len(packet) == 64 and packet[3] == 60 for packet in packets)
+    return [sample for packet in packets for sample in struct.unpack("<30h", packet[4:])]
+
+
+async def test_no_microphone_whatever_the_phone_asks(world):
+    """The version without phone calls: no such service, no voice link, no code for one."""
+    connection = await world.connect()
+    found = await hfp.find_hf_sdp_record(connection)
+    assert found is None, found
+    ask_for_voice(world, connection)
+    await world.wait(500)
+    assert world.radio.refused_voice and all(link.handle == 0 for link in world.radio.sco_links.values())
+    assert world.chip.is_microphone_off(), "microphone"
+    program = PROGRAM.read_bytes()
+    assert b"AT+" not in program and struct.pack("<I", VOICE_BUFFER) not in program, "nothing that could listen"
+
+
+async def test_a_call_both_ways(world):
+    connection = await world.connect()
+    protocol = await ring(world, connection)
+    await world.wait(700)
+    assert max(map(abs, world.sound())) > 500, "it rings by itself"
+    assert world.chip.is_microphone_off(), "ringing needs no microphone"
+    await world.press(PLAY)
+    assert protocol.asked == ["answer"], protocol.asked
+    world.chip.says = lambda us: 6000 * math.sin(2 * math.pi * 1000 * us / 1e6)
+    handle = await open_voice(world, connection)
+    protocol.update_ag_indicator(hfp.AgIndicator.CALL, 1)
+    protocol.update_ag_indicator(hfp.AgIndicator.CALL_SETUP, 0)
+    await world.sees("Call", 3)
+    terms = world.radio.voice_terms
+    assert (terms.transmit_bandwidth, terms.receive_bandwidth, terms.voice_setting) == (8000, 8000, 0x60)
+
+    # We speak, the other side is silent.
+    await talk(world, handle, 400, lambda t: 0)
+    begin = world.chip.now
+    await talk(world, handle, 500, lambda t: 0)
+    own = microphone(world, begin)
+    assert abs(len(own) - 4000) <= 90, f"as many samples as came: {len(own)}"
+    level = loudness(own, 1000, 8000)
+    print(f"    our tone {level:.0f} of 6000")
+    assert 5000 < level < 6400, level
+    noise = math.sqrt(max(0, sum(a * a for a in own) / len(own) * 2 - level * level))
+    assert noise < 900, f"noise {noise:.0f} beside the tone"
+    assert world.chip.voice_lost == 0
+
+    # The other side speaks: heard, and our microphone lowered.
+    await talk(world, handle, 400, lambda t: 8000 * math.sin(2 * math.pi * 500 * t))
+    begin, dry = world.chip.now, world.chip.dry
+    await talk(world, handle, 500, lambda t: 8000 * math.sin(2 * math.pi * 500 * t))
+    rate = [r for t, r, *_ in world.chip.heard if t >= begin][0]
+    heard = world.sound(begin)
+    pure = best_purity(heard[8000:12096], 500, rate)
+    print(f"    the other side: peak {max(map(abs, heard))}, everything else {pure:.0f} dB below")
+    assert pure > 30 and world.chip.dry == dry, (pure, world.chip.dry - dry)
+    assert loudness(microphone(world, begin), 1000, 8000) < 1200, "no echo for the other side"
+
+    # The light button closes our ear, not the call.
+    await talk(world, handle, 400, lambda t: 0)
+    world.chip.held.add(LIGHT)
+    await talk(world, handle, 100, lambda t: 0)
+    world.chip.held.discard(LIGHT)
+    await talk(world, handle, 400, lambda t: 0)
+    begin = world.chip.now
+    await talk(world, handle, 200, lambda t: 0)
+    assert max(map(abs, microphone(world, begin))) == 0, "muted"
+
+    # The phone ends it.
+    world.phone_radio.on_hci_disconnect_command(hci.HCI_Disconnect_Command(
+        connection_handle=next(iter(world.phone_radio.sco_links.values())).handle, reason=0x13))
+    end_call(protocol)
+    await world.sees("Voice", 0)
+    await world.wait(100)
+    assert world.chip.is_microphone_off(), {hex(a): hex(world.chip.regs[a]) for a in NO_MICROPHONE}
+    world.chip.may_record = False
+    await world.wait(500)
+
+
+async def test_a_call_refused_in_standby(world):
+    ask = await home(world, connection := await world.connect())
+    await ask(0xE0, 0)
+    await world.sees("SoundClosed", 1)
+    protocol = await ring(world, connection)
+    await world.wait(300)
+    assert world.chip.is_lit(), "it wakes to ring"
+    await world.press(PLAY, ms=1_200)
+    assert protocol.asked == ["hang up"], protocol.asked
+    end_call(protocol)
+    await world.sees("Call", 0)
+    await world.wait(900)
+    assert not world.chip.is_lit() and world.chip.is_microphone_off()
+
+
+async def test_a_call_after_music(world):
+    """The music comes back, as if nothing had happened."""
+    connection = await world.connect()
+    stream = await world.play(connection, encode(48000, 8, 1000), 48000)
+    await world.sees("StreamStarted")
+    await world.wait(600)
+    protocol = await ring(world, connection)
+    await stream.stop()
+    handle = await open_voice(world, connection)
+    await talk(world, handle, 500, lambda t: 0)
+    assert world.chip.rate() < 45_000, "calls have their own rate"
+    world.phone_radio.on_hci_disconnect_command(hci.HCI_Disconnect_Command(
+        connection_handle=next(iter(world.phone_radio.sco_links.values())).handle, reason=0x13))
+    end_call(protocol)
+    await world.sees("Voice", 0)
+    await world.wait(100)
+    world.chip.may_record = False
+    await stream.start()
+    begin = world.chip.now
+    await world.wait(1_500)
+    assert max(map(abs, world.sound(begin))) > 1_000
+
+
 async def test_installed_its_end_is_a_restart(world):
     world.chip.held |= {0, 15}
     await asyncio.wait([world.running])
@@ -657,7 +840,7 @@ def run_all(part):
         done = subprocess.run([sys.executable, __file__, "--alone", name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         print(done.stdout, end="", flush=True)
         return done.returncode
-    names = [name[5:] for name in globals() if name.startswith("test_") and part in name]
+    names = [name[5:] for name in globals() if name.startswith("test_") and part in name and (HAS_CALLS or "a_call" not in name) and not (HAS_CALLS and "no_microphone" in name)]
     with ThreadPoolExecutor(4) as pool: sys.exit(any(list(pool.map(run, names))))
 
 

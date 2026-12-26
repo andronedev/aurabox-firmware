@@ -3,6 +3,8 @@
 /// First byte of a packet on a serial line.
 pub const COMMAND: u8 = 1;
 pub const ACL: u8 = 2;
+#[cfg(feature = "calls")]
+pub const VOICE: u8 = 3;
 pub const EVENT: u8 = 4;
 
 const fn opcode(group: u16, command: u16) -> u16 {
@@ -18,6 +20,8 @@ pub const NO_LINK_KEY_REPLY: u16 = opcode(1, 0x0C);
 pub const NO_PIN_REPLY: u16 = opcode(1, 0x0E);
 pub const AUTHENTICATE: u16 = opcode(1, 0x11);
 pub const ENCRYPT: u16 = opcode(1, 0x13);
+#[cfg(feature = "calls")]
+pub const ACCEPT_VOICE: u16 = opcode(1, 0x29);
 pub const REJECT_VOICE: u16 = opcode(1, 0x2A);
 pub const IO_CAPABILITY_REPLY: u16 = opcode(1, 0x2B);
 pub const CONFIRM: u16 = opcode(1, 0x2C);
@@ -61,6 +65,8 @@ pub mod event {
     pub const PIN_REQUEST: u8 = 0x16;
     pub const LINK_KEY_REQUEST: u8 = 0x17;
     pub const LINK_KEY: u8 = 0x18;
+    #[cfg(feature = "calls")]
+    pub const VOICE_CONNECTED: u8 = 0x2C;
     pub const KEY_REFRESHED: u8 = 0x30;
     pub const IO_CAPABILITY_REQUEST: u8 = 0x31;
     pub const CONFIRMATION_REQUEST: u8 = 0x33;

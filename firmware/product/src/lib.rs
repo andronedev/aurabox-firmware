@@ -2,6 +2,8 @@
 //! phones, scenes, and the commands of the original application and of the home.
 #![cfg_attr(not(test), no_std)]
 
+#[cfg(feature = "calls")]
+mod calls;
 pub mod clock;
 pub mod control;
 pub mod kept;

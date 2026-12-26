@@ -1,5 +1,6 @@
 //! Every register is written here, so that one rule holds for all of them: nothing
-//! can switch the microphone or the recorder on.
+//! can switch the microphone or the recorder on. Built with `microphone`, the rule holds
+//! as long as `microphone::open` has not been called.
 
 use core::ptr::{read_volatile, write_volatile};
 
@@ -8,9 +9,9 @@ pub const GATES: usize = 0x40_000C;
 pub const HEADPHONE: usize = 0x40_005C;
 pub const RECORDER_PATH: usize = 0x40_0068;
 pub const MICROPHONE: usize = 0x40_006C;
-/// The recorder itself. Nothing is ever written there.
-const RECORDER: usize = 0x49_0000;
-const RECORDER_DIVIDER: usize = 0x40_0028;
+/// The recorder itself. Nothing is written there without a microphone.
+pub const RECORDER: usize = 0x49_0000;
+pub const RECORDER_DIVIDER: usize = 0x40_0028;
 
 /// Forces the bits of the microphone, of its amplifier, of its paths and of the
 /// recording converters to what the original firmware leaves when it does not record.
@@ -32,8 +33,14 @@ pub fn read(address: usize) -> u32 {
     unsafe { read_volatile(address as *const u32) }
 }
 
-#[inline(always)]
+#[cfg_attr(not(feature = "microphone"), inline(always))]
+#[cfg_attr(feature = "microphone", inline(never))]
 pub fn write(address: usize, value: u32) {
+    #[cfg(feature = "microphone")]
+    if crate::microphone::is_open() {
+        // SAFETY: as below.
+        return unsafe { write_volatile(address as *mut u32, value) };
+    }
     if address == RECORDER_DIVIDER || address & !0xFFFF == RECORDER {
         return;
     }

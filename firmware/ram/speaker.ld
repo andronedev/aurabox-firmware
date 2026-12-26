@@ -19,12 +19,15 @@ SECTIONS {
     .sent (NOLOAD) : { *(.sent) *(.page) } > TOP
     .place (NOLOAD) : { KEEP(*(.place)) } > LOW
     .lines (NOLOAD) : { *(.lines) } > LOW
-    .zeroed (NOLOAD) : { zeroed_start = .; *(.zeroed) . = ALIGN(4); zeroed_end = .; } > LOW
+    .zeroed (NOLOAD) : { zeroed_start = .; *(.zeroed) *(.bss .bss.* COMMON) . = ALIGN(4); zeroed_end = .; } > LOW
     .saved (NOLOAD) : { KEEP(*(.saved)) } > SAVED
     .text : { code_start = .; KEEP(*(.text.entry)) *(.text .text.*) code_end = .; } > RAM
     .rodata : { *(.rodata .rodata.*) } > RAM
     .data : { *(.data .data.*) . = ALIGN(4); } > RAM
-    .log (NOLOAD) : { *(.log) } > RAM
-    .bss (NOLOAD) : { bss_start = .; *(.bss .bss.* COMMON) . = ALIGN(4); bss_end = .; } > RAM
+    /* Code for the memory below, copied there by the start: it is loaded where the log and
+       the stack come after. */
+    low_load = ADDR(.data) + SIZEOF(.data);
+    .low : AT(low_load) { low_start = .; *(.low) . = ALIGN(4); low_end = .; } > LOW
+    .log (NOLOAD) : { *(.log) . = ALIGN(4); program_end = .; } > RAM
     /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) }
 }

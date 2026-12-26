@@ -67,13 +67,18 @@ pub enum Note {
     KeptFault,
     /// In bytes, never used.
     StackLeft,
+    /// 1 rings, 2 calls, 3 is under way.
+    #[cfg_attr(not(feature = "calls"), expect(dead_code))]
+    Call,
+    #[cfg_attr(not(feature = "calls"), expect(dead_code))]
+    Voice,
     Ended,
 }
 
-const MOST: usize = 126;
+const MOST: usize = if cfg!(feature = "calls") { 46 } else { 126 };
 /// Once full, the end of the log turns: the start and the last entries are kept.
-const TURNING: usize = 60;
-const MAGIC: u32 = u32::from_le_bytes(*b"LOG1");
+const TURNING: usize = 30;
+const MAGIC: u32 = u32::from_le_bytes(*b"LOG2");
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -88,12 +93,14 @@ struct Log {
     magic: u32,
     /// Entries written, those that others took the place of too.
     count: u32,
+    /// `MOST` and `TURNING`, for who reads it.
+    shape: [u32; 2],
     entries: [Entry; MOST],
 }
 
 #[unsafe(link_section = ".log")]
 static LOG: Global<Log> =
-    Global::new(Log { magic: 0, count: 0, entries: [Entry { moment: 0, value: 0 }; MOST] });
+    Global::new(Log { magic: 0, count: 0, shape: [0; 2], entries: [Entry { moment: 0, value: 0 }; MOST] });
 
 /// Where the log is, at a place that `tools/run_ram.py` knows.
 #[unsafe(link_section = ".place")]
@@ -104,6 +111,7 @@ pub fn start() {
     LOG.with(|log| {
         log.magic = MAGIC;
         log.count = 0;
+        log.shape = [MOST as u32, TURNING as u32];
         // SAFETY: it is ours. Volatile: nothing in the program reads it.
         PLACE.with(|place| unsafe { core::ptr::write_volatile(place, &raw const *log as usize) });
     });

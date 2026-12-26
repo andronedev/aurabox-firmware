@@ -16,7 +16,8 @@ from read_boot import IDENTIFY, OUT, connect, give_to_user
 BUILT = OUT.parent / "firmware/target"
 REPORT = 0x80FF00
 LATE = 40
-SPEAKER, SPEAKER_END = 0x804040, 0x825E00
+# The boot ROM keeps its stack above.
+SPEAKER, SPEAKER_END = 0x804040, 0x826300
 # The phones the box knows, with their keys: never in git.
 PHONES = OUT / "phones.bin"
 
@@ -115,8 +116,8 @@ def read_speaker(box):
 
 def main():
     name = sys.argv[1] if len(sys.argv) > 1 else "screen"
-    if name not in (*PROGRAMS, "speaker", "log"):
-        sys.exit(f"unknown program {name}: choose from {', '.join(PROGRAMS)}, speaker, log")
+    if name not in (*PROGRAMS, "speaker", "speaker-calls", "log"):
+        sys.exit(f"unknown program {name}: choose from {', '.join(PROGRAMS)}, speaker, speaker-calls, log")
     program = b"" if name == "log" else (BUILT / f"{name}.bin").read_bytes()
     dev = connect()
     try:
@@ -127,7 +128,7 @@ def main():
             if show:
                 show(box.memory(REPORT, 256))
         else:
-            if name == "speaker":
+            if name != "log":
                 run_speaker(box, program)
             read_speaker(box)
     except (RuntimeError, usb.core.USBError) as e:

@@ -43,9 +43,17 @@ const REMOTE_CONTROLLER: u16 = 0x110F;
 const SERIAL: u16 = 0x1101;
 
 /// The services announced in the answer to an inquiry.
-pub const SERVICES: [u16; 4] = [SINK, REMOTE_TARGET, REMOTE, SERIAL];
+#[cfg(not(feature = "calls"))]
+pub const SERVICES: &[u16] = &[SINK, REMOTE_TARGET, REMOTE, SERIAL];
+#[cfg(feature = "calls")]
+pub const SERVICES: &[u16] = &[SINK, REMOTE_TARGET, REMOTE, SERIAL, HANDS_FREE];
 
-const RECORDS: [Record; 4] = [
+#[cfg(feature = "calls")]
+const HANDS_FREE: u16 = 0x111E;
+#[cfg(feature = "calls")]
+const GENERIC_AUDIO: u16 = 0x1203;
+
+const RECORDS: &[Record] = &[
     Record {
         handle: 0x1_0001,
         attributes: &[
@@ -94,6 +102,20 @@ const RECORDS: [Record; 4] = [
             (BROWSE_GROUPS, PUBLIC),
             (PROFILES, Sequence(&[Sequence(&[Uuid(SERIAL), U16(0x0102)])])),
             (NAME, Text("Control")),
+        ],
+    },
+    #[cfg(feature = "calls")]
+    Record {
+        handle: 0x1_0005,
+        attributes: &[
+            (HANDLE, U32(0x1_0005)),
+            (CLASSES, Sequence(&[Uuid(HANDS_FREE), Uuid(GENERIC_AUDIO)])),
+            (PROTOCOLS, Sequence(&[Sequence(&[L2CAP]), Sequence(&[RFCOMM, U8(crate::calls::PORT)])])),
+            (BROWSE_GROUPS, PUBLIC),
+            (PROFILES, Sequence(&[Sequence(&[Uuid(HANDS_FREE), U16(0x0106)])])),
+            (NAME, Text("Calls")),
+            // The phone may set the volume.
+            (FEATURES, U16(0x0010)),
         ],
     },
 ];

@@ -1,10 +1,16 @@
-//! The serial port (RFCOMM 1.2, one port per link, credit-based flow control).
+//! The serial ports (RFCOMM 1.2, credit-based flow control).
 
+#[cfg(feature = "calls")]
+use crate::calls::{Call, Calls, Request};
 use crate::wire::{Packet, Reader};
 use crate::{Event, host::Send};
 
 /// The number of our serial port, published over SDP.
 pub const PORT: u8 = 1;
+#[cfg(not(feature = "calls"))]
+const PORTS: [u8; 1] = [PORT];
+#[cfg(feature = "calls")]
+const PORTS: [u8; 2] = [PORT, crate::calls::PORT];
 
 const FRAME: usize = 256;
 const CREDITS: u8 = 7;
@@ -30,8 +36,13 @@ mod message {
 }
 
 pub struct Serial {
+    ports: [Port; PORTS.len()],
+    #[cfg(feature = "calls")]
+    calls: Calls,
+}
+
+struct Port {
     is_open: bool,
-    port: u8,
     frame: u16,
     /// Frames the other side still allows us.
     credits: u16,
@@ -45,47 +56,107 @@ impl Default for Serial {
     }
 }
 
-impl Serial {
-    pub const fn new() -> Self {
-        Self { is_open: false, port: PORT << 1, frame: 127, credits: 0, granted: 0 }
+impl Port {
+    const fn new() -> Self {
+        Self { is_open: false, frame: 127, credits: 0, granted: 0 }
     }
 
-    pub fn is_open(&self) -> bool {
-        self.is_open
-    }
-
-    pub fn closed(&mut self, notify: &mut dyn FnMut(Event<'_>)) {
-        if core::mem::replace(self, Self::new()).is_open {
-            notify(Event::SerialClosed);
-        }
-    }
-
-    /// Sends all of `bytes`, or nothing if the other side has no room.
-    pub fn send(&mut self, bytes: &[u8], output: &mut dyn Send) -> bool {
+    fn send(&mut self, port: u8, bytes: &[u8], output: &mut dyn Send) -> bool {
         let frames = bytes.len().div_ceil(self.frame.into());
         if !self.is_open || frames > self.credits.into() {
             return false;
         }
         for chunk in bytes.chunks(self.frame.into()) {
-            if !send_frame(self.port, control::UIH, false, None, &[chunk], output) {
+            if !send_frame(port, control::UIH, false, None, &[chunk], output) {
                 return false;
             }
             self.credits -= 1;
         }
         true
     }
+}
+
+impl Serial {
+    pub const fn new() -> Self {
+        Self {
+            ports: [const { Port::new() }; PORTS.len()],
+            #[cfg(feature = "calls")]
+            calls: Calls::new(),
+        }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.ports[0].is_open
+    }
+
+    /// The whole session.
+    pub fn closed(&mut self, notify: &mut dyn FnMut(Event<'_>)) {
+        for i in 0..PORTS.len() {
+            self.port_closed(i, notify);
+        }
+    }
+
+    fn port_closed(&mut self, i: usize, notify: &mut dyn FnMut(Event<'_>)) {
+        if !core::mem::replace(&mut self.ports[i], Port::new()).is_open {
+            return;
+        }
+        if i == 0 {
+            notify(Event::SerialClosed);
+        }
+        #[cfg(feature = "calls")]
+        if i == 1 {
+            self.calls = Calls::new();
+            notify(Event::Call(Call::None));
+        }
+    }
+
+    /// Sends all of `bytes`, or nothing if the other side has no room.
+    pub fn send(&mut self, bytes: &[u8], output: &mut dyn Send) -> bool {
+        self.ports[0].send(PORT << 1, bytes, output)
+    }
+
+    /// The phone can give its calls to the box.
+    #[cfg(feature = "calls")]
+    pub fn has_calls(&self) -> bool {
+        self.ports[1].is_open
+    }
+
+    #[cfg(feature = "calls")]
+    pub fn ask(&mut self, request: Request, output: &mut dyn Send) -> bool {
+        self.calls.ask(request);
+        self.talk(output);
+        self.has_calls()
+    }
+
+    /// Sends the next command, if the phone answered the last one and has room.
+    #[cfg(feature = "calls")]
+    fn talk(&mut self, output: &mut dyn Send) {
+        if let Some(line) = self.calls.to_send()
+            && self.ports[1].send(PORTS[1] << 1, line, output)
+        {
+            self.calls.sent();
+        }
+    }
 
     pub fn receive(&mut self, packet: &[u8], output: &mut dyn Send, notify: &mut dyn FnMut(Event<'_>)) {
         let Some(frame) = Frame::read(packet) else { return };
         let Frame { port, control, poll, mut body } = frame;
+        let place = PORTS.iter().position(|own| own << 1 == port);
         match control {
-            control::SABM if port == 0 || port == PORT << 1 => {
+            control::SABM if port == 0 || place.is_some() => {
                 send_frame(port, control::UA | control::POLL, true, None, &[], output);
-                if port != 0 && !self.is_open {
-                    self.is_open = true;
+                if let Some(i) = place
+                    && !core::mem::replace(&mut self.ports[i].is_open, true)
+                {
                     const READY: u8 = 0x8D;
                     send_message(message::MODEM, true, &[port << 2 | 0b11, READY], output);
-                    notify(Event::SerialOpened);
+                    if i == 0 {
+                        notify(Event::SerialOpened);
+                    }
+                    #[cfg(feature = "calls")]
+                    if i == 1 {
+                        self.talk(output);
+                    }
                 }
             }
             control::SABM => {
@@ -93,22 +164,36 @@ impl Serial {
             }
             control::DISC => {
                 send_frame(port, control::UA | control::POLL, true, None, &[], output);
-                self.closed(notify);
+                match place {
+                    Some(i) => self.port_closed(i, notify),
+                    None => self.closed(notify),
+                }
             }
             control::DM => self.closed(notify),
             control::UIH if port == 0 => self.manage(body, output),
-            control::UIH if port == self.port && self.is_open => {
+            control::UIH => {
+                let Some(i) = place.filter(|i| self.ports[*i].is_open) else { return };
+                let own = &mut self.ports[i];
                 if poll {
-                    self.credits += u16::from(body.u8().unwrap_or(0));
+                    own.credits += u16::from(body.u8().unwrap_or(0));
                 }
                 if !body.is_empty() {
-                    self.granted = self.granted.saturating_sub(1);
-                    notify(Event::Serial(body.0));
+                    own.granted = own.granted.saturating_sub(1);
+                    if i == 0 {
+                        notify(Event::Serial(body.0));
+                    }
+                    #[cfg(feature = "calls")]
+                    if i == 1 {
+                        self.calls.receive(body.0, notify);
+                    }
                 }
-                if self.granted <= CREDITS / 2 {
-                    let more = CREDITS - self.granted;
+                #[cfg(feature = "calls")]
+                self.talk(output);
+                let own = &mut self.ports[i];
+                if own.granted <= CREDITS / 2 {
+                    let more = CREDITS - own.granted;
                     if send_frame(port, control::UIH | control::POLL, false, Some(more), &[], output) {
-                        self.granted = CREDITS;
+                        own.granted = CREDITS;
                     }
                 }
             }
@@ -128,12 +213,17 @@ impl Serial {
             (message::PARAMETERS, &[port, flow, priority, timer, low, high, retries, credits]) => {
                 const CREDITS_WANTED: u8 = 0xF0;
                 const CREDITS_AGREED: u8 = 0xE0;
-                self.frame = u16::from_le_bytes([low, high]).clamp(1, FRAME as u16);
+                let Some(i) = PORTS.iter().position(|own| own << 1 == port) else {
+                    // Refused when it is opened.
+                    return send_message(kind, false, body, output);
+                };
+                let own = &mut self.ports[i];
+                own.frame = u16::from_le_bytes([low, high]).clamp(1, FRAME as u16);
                 let with_credits = flow & 0xF0 == CREDITS_WANTED;
                 // Without credits the other side relies on L2CAP alone.
-                self.credits = if with_credits { u16::from(credits & 7) } else { u16::MAX };
-                self.granted = if with_credits { CREDITS } else { u8::MAX };
-                let [low, high] = self.frame.to_le_bytes();
+                own.credits = if with_credits { u16::from(credits & 7) } else { u16::MAX };
+                own.granted = if with_credits { CREDITS } else { u8::MAX };
+                let [low, high] = own.frame.to_le_bytes();
                 let flow = if with_credits { CREDITS_AGREED } else { 0 };
                 let answer = [port, flow, priority, timer, low, high, retries, CREDITS];
                 send_message(kind, false, &answer, output);

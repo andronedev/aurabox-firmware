@@ -66,7 +66,7 @@ const OVERSAMPLING: [u32; 8] = [256, 272, 264, 248, 240, 136, 128, 120];
 
 /// The clock of the converter in MHz. The original's formula gives 120 after USB boot,
 /// but the box took samples twice as fast (seen on 2026-12-25): `open` measures it.
-static CLOCK: Shared<u32> = Shared::new(SLOW_CLOCK);
+pub(crate) static CLOCK: Shared<u32> = Shared::new(SLOW_CLOCK);
 const SLOW_CLOCK: u32 = 120;
 const FAST_CLOCK: u32 = 240;
 

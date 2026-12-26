@@ -8,3 +8,6 @@ publish.workspace = true
 bluetooth = { path = "../bluetooth" }
 display = { path = "../display" }
 sensors = { path = "../sensors" }
+
+[features]
+calls = ["bluetooth/calls"]

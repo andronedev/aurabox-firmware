@@ -118,10 +118,10 @@ class Box:
         return part
 
 
-def do(command, box, original):
+def do(command, box, original, *options):
     """Returns what the command said."""
     said = io.StringIO()
-    with contextlib.redirect_stdout(said): install.COMMANDS[command](install.Writer(box, 3, 0x82), original)
+    with contextlib.redirect_stdout(said): install.COMMANDS[command](install.Writer(box, 3, 0x82), original, *options)
     return said.getvalue()
 
 
@@ -162,6 +162,10 @@ def main():
     do("install", box, original)
     assert box.flash[image.SETTINGS:image.SETTINGS + 256] == bytes(256), "the phones stay"
     assert {p & ~0xFFF for p in box.changes[count:]} <= {image.PATCHED}, "nothing else to write again"
+    do("install", box, original, True)
+    assert "with phone calls" in do("check", box, original)
+    do("install", box, original)
+    assert "without microphone" in do("check", box, original)
     do("restore", box, original)
     assert box.flash == original and only_ours(box)
     print("ok   install, again, restore")

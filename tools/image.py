@@ -43,9 +43,14 @@ def patched(original):
     return bytes(block)
 
 
-def ours():
+def name(has_calls):
+    """With phone calls, and so a microphone, or without."""
+    return "speaker-calls.bin" if has_calls else "speaker.bin"
+
+
+def ours(has_calls=False):
     """The blocks outside of the original: {address: 4096 bytes}."""
-    program = (BUILT / "speaker.bin").read_bytes()
+    program = (BUILT / name(has_calls)).read_bytes()
     program += b"\0" * (-len(program) % 4)
     check, load = ((BUILT / f"start/{name}.bin").read_bytes() for name in ("check", "load"))
     load = load[:-8] + struct.pack("<2I", len(program), add(program))
@@ -53,13 +58,14 @@ def ours():
     if len(check) > LOAD or len(load) != 320 or PROGRAM + len(program) > SETTINGS:
         raise RuntimeError("the program does not fit in its place")
     data = (check.ljust(LOAD, b"\xff") + load).ljust(BLOCK, b"\xff") + program
-    data += b"\xff" * (-len(data) % BLOCK)
+    # Up to the settings, so that nothing is left of a longer version.
+    data = data.ljust(SETTINGS - START, b"\xff")
     return {START + at: data[at:at + BLOCK] for at in range(0, len(data), BLOCK)}
 
 
-def installed(original):
+def installed(original, has_calls=False):
     """The whole flash once installed."""
     flash = bytearray(original)
-    for address, block in {**ours(), PATCHED: patched(original)}.items():
+    for address, block in {**ours(has_calls), PATCHED: patched(original)}.items():
         flash[address:address + BLOCK] = block
     return bytes(flash)

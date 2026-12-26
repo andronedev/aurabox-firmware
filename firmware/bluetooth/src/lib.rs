@@ -2,11 +2,13 @@
 //!
 //! The box is a speaker (A2DP sink, AVRCP) with a serial port (SPP) and a private
 //! channel for the home. It has no hands-free profile and refuses every voice link:
-//! nothing here can carry a microphone.
+//! nothing here can carry a microphone, unless it is built with `calls`.
 #![cfg_attr(not(test), no_std)]
 
 pub mod avdtp;
 pub mod avrcp;
+#[cfg(feature = "calls")]
+pub mod calls;
 pub mod hci;
 pub mod host;
 mod l2cap;

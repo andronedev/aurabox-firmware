@@ -2,6 +2,8 @@
 
 use crate::avdtp::{self, Endpoint, Format, Media, Sink};
 use crate::avrcp::{Button, Remote};
+#[cfg(feature = "calls")]
+use crate::calls::{Call, Request};
 use crate::hci::{self, error, event};
 use crate::l2cap::{ACL_ROOM, Change, Channels, MTU, Output, Service};
 use crate::queue::Queue;
@@ -46,6 +48,15 @@ pub enum Event<'a> {
     HomeOpened,
     HomeClosed,
     Home(&'a [u8]),
+    #[cfg(feature = "calls")]
+    Call(Call),
+    /// The sound of a call: 16 bits, 8 kHz, in both directions.
+    #[cfg(feature = "calls")]
+    VoiceStarted,
+    #[cfg(feature = "calls")]
+    VoiceStopped,
+    #[cfg(feature = "calls")]
+    Voice(&'a [u8]),
 }
 
 /// What happens to the radio itself.
@@ -127,7 +138,8 @@ impl Link {
 }
 
 struct Outgoing {
-    commands: Queue<1024>,
+    /// The names, of 250 bytes, are among the first ones.
+    commands: Queue<768>,
     packets: Queue<ACL_ROOM>,
     /// The longest packet the radio takes, and how many it still has room for.
     fragment: usize,
@@ -175,6 +187,9 @@ pub struct Host {
     is_reachable: bool,
     address: Address,
     version: u8,
+    /// The voice link and the phone it belongs to.
+    #[cfg(feature = "calls")]
+    voice: Option<(u16, LinkId)>,
 }
 
 const SIGNALLING: (u16, u16) = (1, 672);
@@ -193,6 +208,8 @@ impl Host {
             is_reachable: true,
             address: Address([0; 6]),
             version: 0,
+            #[cfg(feature = "calls")]
+            voice: None,
         }
     }
 
@@ -206,6 +223,10 @@ impl Host {
         self.waiting = None;
         self.is_ready = false;
         self.is_lost = false;
+        #[cfg(feature = "calls")]
+        {
+            self.voice = None;
+        }
 
         const INTERLACED: u8 = 1;
         const ALL_BUT_LOW_ENERGY: [u8; 8] = [0xFF, 0xFF, 0xFB, 0xFF, 0x07, 0xF8, 0xBF, 0x1D];
@@ -239,7 +260,7 @@ impl Host {
         response.u8(0).u8(length as u8 + 1).u8(COMPLETE_NAME).bytes(&name[..length]);
         response.u8(1 + 2 * sdp::SERVICES.len() as u8).u8(COMPLETE_SERVICES);
         for service in sdp::SERVICES {
-            response.le16(service);
+            response.le16(*service);
         }
         while response.len() < 241 {
             response.u8(0);
@@ -329,6 +350,17 @@ impl Host {
         self.with(link, Service::Serial, |link, output| link.serial.send(bytes, output))
     }
 
+    #[cfg(feature = "calls")]
+    pub fn ask(&mut self, link: LinkId, request: Request) -> bool {
+        self.with(link, Service::Serial, |link, output| link.serial.ask(request, output))
+    }
+
+    /// The handle of the voice link, for the packets of the microphone.
+    #[cfg(feature = "calls")]
+    pub fn voice(&self) -> Option<u16> {
+        self.voice.map(|(handle, _)| handle)
+    }
+
     /// Sends one packet to the home, or nothing and returns false.
     pub fn send_home(&mut self, link: LinkId, bytes: &[u8]) -> bool {
         self.with(link, Service::Home, |_, output| output.send(&[bytes]))
@@ -403,6 +435,15 @@ impl Host {
             hci::ACL => {
                 self.data(Reader(packet), app);
             }
+            #[cfg(feature = "calls")]
+            hci::VOICE => {
+                let mut reader = Reader(packet);
+                if let (Some(header), Some(_length), Some((handle, link))) = (reader.le16(), reader.u8(), self.voice)
+                    && header & 0xFFF == handle
+                {
+                    app.event(link, Event::Voice(reader.0));
+                }
+            }
             _ => {}
         }
     }
@@ -435,6 +476,15 @@ impl Host {
             event::DISCONNECTED => {
                 let (_status, handle) = (reader.u8()?, reader.le16()?);
                 self.disconnected(handle, app);
+            }
+            #[cfg(feature = "calls")]
+            event::VOICE_CONNECTED => {
+                let (status, handle, address) = (reader.u8()?, reader.le16()?, Address(reader.array()?));
+                let i = self.links.iter().position(|link| link.address == address)?;
+                if status == 0 {
+                    self.voice = Some((handle, LinkId(i as u8)));
+                    app.event(LinkId(i as u8), Event::VoiceStarted);
+                }
             }
             event::PACKETS_COMPLETED => {
                 for _ in 0..reader.u8()? {
@@ -544,6 +594,17 @@ impl Host {
 
     /// Someone calls the box.
     fn called(&mut self, address: Address, kind: u8, app: &mut impl App) {
+        #[cfg(feature = "calls")]
+        if kind != hci::DATA_LINK
+            && self.voice.is_none()
+            && self.links.iter().any(|link| link.address == address && link.encrypted && link.serial.has_calls())
+        {
+            // 8000 bytes each second both ways, any delay, 16 bits for us and CVSD in the air,
+            // any packet, sent again as the radio likes: what the original asks for.
+            const TERMS: [u8; 15] = [0x40, 0x1F, 0, 0, 0x40, 0x1F, 0, 0, 0xFF, 0xFF, 0x60, 0x00, 0xFF, 0x3F, 0x00];
+            self.out.with_address(hci::ACCEPT_VOICE, address, &TERMS);
+            return;
+        }
         if kind != hci::DATA_LINK {
             // The microphone would start here.
             self.out.with_address(hci::REJECT_VOICE, address, &[error::LIMITED_RESOURCES]);
@@ -618,6 +679,13 @@ impl Host {
     }
 
     fn disconnected(&mut self, handle: u16, app: &mut impl App) -> Option<()> {
+        #[cfg(feature = "calls")]
+        if let Some((voice, link)) = self.voice
+            && (voice == handle || self.links[usize::from(link.0)].handle == Some(handle))
+        {
+            self.voice = None;
+            app.event(link, Event::VoiceStopped);
+        }
         let i = self.links.iter().position(|link| link.handle == Some(handle))?;
         let id = LinkId(i as u8);
         let link = &mut self.links[i];

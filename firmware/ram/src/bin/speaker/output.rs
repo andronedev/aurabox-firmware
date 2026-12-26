@@ -19,6 +19,33 @@ pub struct Output {
     chime: Option<u32>,
     /// How loud the alarm rings, and its next sample.
     ring: Option<(u32, u32)>,
+    is_cut: bool,
+    /// The last sample, and what is left of it to fade after a cut.
+    last: i16,
+    fade: Fade,
+}
+
+/// In 256ths.
+struct Fade(i32);
+
+impl Fade {
+    fn from(sample: i32) -> Self {
+        Self(sample << 8)
+    }
+
+    #[inline(never)]
+    fn run(&mut self, piece: &mut [i16]) {
+        if self.0 == 0 {
+            return;
+        }
+        for sample in piece {
+            *sample = sample.saturating_add((self.0 >> 8) as i16);
+            self.0 -= self.0 / 64;
+            if self.0.abs() < 256 {
+                self.0 = 0;
+            }
+        }
+    }
 }
 
 /// The amplifier stays on for a while after the music: the last samples have to come out.
@@ -30,7 +57,7 @@ pub fn rate_for(format: Format) -> Rate {
 
 impl Output {
     pub const fn new() -> Self {
-        Self { sound: None, rate: Rate::Cd, is_broken: false, rest: 0, is_loud: false, chime: Some(0), ring: None }
+        Self { sound: None, rate: Rate::Cd, is_broken: false, rest: 0, is_loud: false, chime: Some(0), ring: None, is_cut: false, last: 0, fade: Fade(0) }
     }
 
     pub fn open(&mut self) {
@@ -79,13 +106,22 @@ impl Output {
         if rate != self.rate {
             self.rate = rate;
             if sound.change_rate(rate).is_err() {
-                self.fail(2);
+                return self.fail(2);
             }
+            // The first frame takes a while to decode.
+            let mut fade = Fade::from(self.last.into());
+            for _ in 0..8 {
+                let mut piece = [0; 32];
+                fade.run(&mut piece);
+                sound.push(&piece);
+            }
+            (self.last, self.fade) = (0, fade);
         }
     }
 
     /// From 1 to 4. It is heard over the music.
     pub fn set_ring(&mut self, level: Option<u32>) {
+        self.is_cut |= level.is_none() && self.ring.is_some();
         self.ring = level.map(|level| (level, self.ring.map_or(0, |(_, place)| place)));
     }
 
@@ -133,6 +169,11 @@ impl Output {
                     *place += 1;
                 }
             }
+            if player.was_cut() || core::mem::take(&mut self.is_cut) {
+                self.fade = Fade::from(i32::from(self.last) - i32::from(piece[0]));
+            }
+            self.fade.run(&mut piece);
+            self.last = piece[PIECE - 1];
             sound.push(&piece);
         }
     }

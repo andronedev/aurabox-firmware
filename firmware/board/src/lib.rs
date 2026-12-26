@@ -19,6 +19,8 @@ pub mod flash;
 pub mod inputs;
 #[cfg(target_arch = "arm")]
 pub mod leds;
+#[cfg(all(target_arch = "arm", feature = "microphone"))]
+pub mod microphone;
 #[cfg(target_arch = "arm")]
 pub mod pins;
 #[cfg(target_arch = "arm")]

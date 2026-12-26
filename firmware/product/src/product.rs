@@ -33,6 +33,8 @@ pub enum Action {
     SendSerial(LinkId, Message),
     SendHome(LinkId, Message),
     Tune(u8, [i32; 5]),
+    #[cfg(feature = "calls")]
+    Call(LinkId, bluetooth::calls::Request),
     /// For the clock that goes on while the box is off. The day only when it is told.
     SetClock(Time, Option<Date>),
     /// The known phones changed: to be kept for the next start.
@@ -155,6 +157,8 @@ pub struct Product {
     ringing: Option<(u32, bool)>,
     /// Seconds before it rings again.
     snooze: Option<u32>,
+    #[cfg(feature = "calls")]
+    pub(crate) calls: crate::calls::Calls,
     /// Seconds before standby, and the place in `SLEEPS` they come from.
     sleep: Option<(u32, u8)>,
     overlay: Option<(Overlay, u32)>,
@@ -211,6 +215,8 @@ impl Product {
             alarm: Alarm { is_on: false, hour: 7, minute: 0, scene: 0 },
             ringing: None,
             snooze: None,
+            #[cfg(feature = "calls")]
+            calls: crate::calls::Calls::new(),
             sleep: None,
             overlay: None,
             pairing_until: None,
@@ -252,6 +258,10 @@ impl Product {
 
     /// How loud the alarm rings, from 1 to 4, when it does.
     pub fn ring(&self) -> Option<u32> {
+        #[cfg(feature = "calls")]
+        if self.is_called() {
+            return Some(2);
+        }
         self.ringing.map(|(since, _)| 1 + (self.now.wrapping_sub(since) / 15_000).min(3))
     }
 
@@ -336,7 +346,12 @@ impl Product {
         action
     }
 
-    fn act(&mut self, action: Action) {
+    #[cfg(feature = "calls")]
+    pub(crate) fn now(&self) -> u32 {
+        self.now
+    }
+
+    pub(crate) fn act(&mut self, action: Action) {
         if self.action_count < ACTIONS {
             self.actions[(self.first_action + self.action_count) % ACTIONS] = Some(action);
             self.action_count += 1;
@@ -415,11 +430,19 @@ impl Product {
             self.show(Overlay::Sound);
         }
         let press = self.presses.update(held, self.now).map(|(i, press)| (BUTTONS[i].key, press));
+        #[cfg(feature = "calls")]
+        if self.call_picture().is_some() {
+            self.menu = None;
+        }
         if self.menu.is_some() {
             self.choose(held, press);
             return;
         }
         let Some((key, press)) = press else { return };
+        #[cfg(feature = "calls")]
+        if self.call_button(key, press) {
+            return;
+        }
         if self.power == Power::Standby {
             self.set_power(Power::On);
             return;
@@ -648,6 +671,10 @@ impl Product {
                 let answer = self.obey(link, body);
                 self.act(Action::SendHome(link, answer));
             }
+            #[cfg(feature = "calls")]
+            Event::Call(_) | Event::VoiceStarted | Event::VoiceStopped => self.call_event(link, event),
+            #[cfg(feature = "calls")]
+            Event::Voice(_) => {}
             Event::StreamConfigured(_)
             | Event::Media(_)
             | Event::SerialOpened
@@ -953,6 +980,10 @@ impl Product {
                 Overlay::Sound => scenes::sound(self.sound),
                 Overlay::Track(track) => scenes::track(track),
             };
+        }
+        #[cfg(feature = "calls")]
+        if let Some(picture) = self.call_picture() {
+            return picture;
         }
         if let Some(menu) = &self.menu {
             return scenes::menu(menu, &self.values(), now);

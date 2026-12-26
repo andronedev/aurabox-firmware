@@ -45,6 +45,14 @@ class Radio(Controller):
             radio.send_hci_packet(hci.HCI_Encryption_Change_Event(
                 status=0, connection_handle=handle, encryption_enabled=1))
 
+    def on_hci_accept_synchronous_connection_request_command(self, command):
+        self.voice_terms = command
+        self.on_hci_enhanced_accept_synchronous_connection_request_command(command)
+
+    def on_hci_reject_synchronous_connection_request_command(self, command):
+        self.refused_voice = True
+        self._send_hci_command_status(hci.HCI_ErrorCode.SUCCESS, command.op_code)
+
     def on_hci_read_encryption_key_size_command(self, command):
         return hci.HCI_Read_Encryption_Key_Size_ReturnParameters(
             status=0, connection_handle=command.connection_handle, key_size=16)
