@@ -25,12 +25,14 @@ struct Box {
 impl Box {
     fn new() -> Self {
         let mut this = Self { product: Product::new(), now: 0 };
+        this.hold(0, 0); // no button held at the start
         this.product.notice(Notice::Ready { address: Address([9; 6]), version: 6 });
         this
     }
 
     fn knowing(phones: &[Address]) -> Self {
         let mut this = Self { product: Product::new(), now: 0 };
+        this.hold(0, 0); // no button held at the start
         for address in phones {
             this.product.event(FIRST, Event::Paired { address: *address, key: LinkKey([7; 16]) });
         }

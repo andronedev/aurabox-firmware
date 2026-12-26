@@ -1,5 +1,5 @@
 #!/bin/sh
-# Test the host-side crates, then build the RAM programs for the box's ARM926.
+# Test the host-side crates, then build the programs for the box's ARM926.
 # RUSTC_BOOTSTRAP: the target ships no prebuilt core, and building it needs an unstable flag.
 set -e
 cd "$(dirname "$0")"
@@ -21,3 +21,4 @@ for program in screen inputs speaker; do
     ls -l target/$program.bin
 done
 "$llvm/llvm-size" -A target/armv5te-none-eabi/release/speaker | grep -E '^\.(text|rodata|data|bss|log)'
+start/build.sh

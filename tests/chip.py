@@ -156,6 +156,7 @@ class Chip:
         elif address == PINS_PLUG: v = self.is_plugged << 23
         elif address in (PINS_20, PINS_LOW):
             pins = [20] if address == PINS_20 else [2, 0, 15, 16]
+            if address == PINS_LOW and ~regs[IN_A] & 0x18005: self.wrong("a button that is not an input")
             v = sum(1 << b for b in pins if (b in self.held) == PRESSED_HIGH[b])
         elif address == SOUND_LEVELS: self.play(); v = self.level << 4
         elif address == UART_LEVELS: v = 0

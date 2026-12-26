@@ -465,6 +465,7 @@ extern "C" fn main() {
     cpu::enable_caches();
     cpu::full_speed();
     log::start();
+    inputs::prepare_buttons();
     let mut context = Context { screen: Screen { lines: Sm1640::new(Leds::claim()), shown: None }, end: End::Restart };
     let mut has_crashed = false;
     if interrupts.start() {

@@ -78,6 +78,11 @@ impl Debounce {
     pub fn held(&self) -> u8 {
         self.held
     }
+
+    /// Whether `held` is what the buttons are now, which takes a moment after the start.
+    pub fn is_settled(&self) -> bool {
+        self.samples == Self::SAMPLES
+    }
 }
 
 #[cfg(test)]

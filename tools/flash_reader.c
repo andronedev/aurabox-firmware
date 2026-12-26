@@ -69,6 +69,7 @@ INLINE void stop(void)
 	wr(SPI_CTRL, rd(SPI_CTRL) | 2);
 }
 
+#ifndef NO_ENTRY
 void flash_reader(void)
 {
 	u32 address = rd(PARAMS), length = rd(PARAMS + 4), out = rd(PARAMS + 8);
@@ -104,3 +105,4 @@ void flash_reader(void)
 	wr(PARAMS + 20, id);
 	wr(PARAMS + 12, status);
 }
+#endif

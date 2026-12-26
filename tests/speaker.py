@@ -17,7 +17,7 @@ from unicorn.arm_const import UC_ARM_REG_CPSR
 
 import image, speaker_log
 from bluetooth import BOX, PHONE, Radio, Trust
-from chip import FROM_FLASH, ORIGIN, PROCESSOR, STACK, START, Chip
+from chip import FROM_FLASH, IN_A, ORIGIN, PROCESSOR, STACK, START, Chip
 
 ROOT = Path(__file__).parent.parent
 PROGRAM = ROOT / "firmware/target/speaker.bin"
@@ -100,7 +100,8 @@ def make_chip(saved=b"", installed=False, flash=None, **options):
     for address, block in ours.items() if installed else (): flash[address:address + len(block)] = block
     chip = Chip(PROGRAM.read_bytes(), ENTRY, ENTRY, flash, **options)
     chip.mu.mem_write(speaker_log.SAVED, saved.ljust(0x100, b"\0"))
-    if installed:  # as the loader leaves the RAM
+    if installed:  # as the loader leaves the box, on battery
+        chip.regs[IN_A] = 0
         chip.mu.mem_write(ORIGIN, FROM_FLASH + ours[image.START][image.LOAD:image.LOAD + 316])
     return chip
 
@@ -543,6 +544,17 @@ async def test_installed_it_remembers_its_phone_and_its_settings(world):
     assert not again.chip.errors, again.chip.errors
 
 
+async def test_installed_a_long_hold_of_power_starts_it_once(world):
+    await world.start()
+    await world.wait(2_000)
+    world.chip.held.discard(20)
+    await world.wait(500)
+    assert world.chip.is_lit(), "still on"
+    await world.press(20, 1_300)
+    await world.wait(500)
+    assert not world.chip.is_lit(), "standby"
+
+
 async def test_installed_its_end_is_a_restart(world):
     world.chip.held |= {0, 15}
     await asyncio.wait([world.running])
@@ -572,6 +584,7 @@ async def test_installed_a_crash_starts_it_again(world):
 
 
 for name in [name for name in globals() if name.startswith("test_installed_")]: globals()[name].options = {"installed": True}
+test_installed_a_long_hold_of_power_starts_it_once.before = lambda world: world.chip.held.add(20)
 test_without_an_answer_from_the_radio.before = lambda world: setattr(world.realtek, "speed", 9600)
 test_without_an_answer_from_the_flash.before = lambda world: None
 test_without_an_answer_from_the_flash.options = {"flash_is_silent": True}

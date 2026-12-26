@@ -2,6 +2,7 @@
 
 use sensors::{BUTTONS, Button};
 
+use crate::pins::BANKS;
 use crate::registers::{CLOCKS, modify, read};
 
 const PINS_19_AND_42: usize = 0x40_0098;
@@ -13,7 +14,13 @@ pub fn plugged_in() -> bool {
     read(PINS_19_AND_42) >> 23 & 1 == 1
 }
 
-/// One bit per button, in the order of `BUTTONS`. USB boot has already made them inputs.
+/// Makes the buttons inputs. USB boot has done it, but a start on battery has not.
+pub fn prepare_buttons() {
+    let pins = BUTTONS.iter().filter(|button| button.gpio != 20).fold(0, |pins, button| pins | 1 << button.gpio);
+    modify(BANKS[0].input, 0, pins);
+}
+
+/// One bit per button, in the order of `BUTTONS`.
 pub fn pressed_buttons() -> u8 {
     let is_pressed = |button: Button| {
         let bank = if button.gpio == 20 { PINS_20_21_AND_24 } else { PINS_0_TO_31 };

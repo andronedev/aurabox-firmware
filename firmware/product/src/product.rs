@@ -298,6 +298,9 @@ impl Product {
     /// `raw` holds one bit per button, bounces included. To call every 10 ms.
     pub fn buttons(&mut self, raw: u8) {
         self.debounce.update(raw);
+        if !self.debounce.is_settled() {
+            return;
+        }
         let held = self.debounce.held();
         let was_changing = core::mem::replace(&mut self.is_changing_sound, held == SOUND_BUTTONS);
         if self.is_changing_sound && !was_changing {
