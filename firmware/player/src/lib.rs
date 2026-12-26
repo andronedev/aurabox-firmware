@@ -73,7 +73,9 @@ pub struct Player {
     packet_samples: u32,
     /// The rate of the converter.
     output_rate: u32,
-    /// The length of the line over the last seconds, in 256ths of a sample.
+    /// The length to keep the line at, in samples.
+    target: u32,
+    /// Its length over the last seconds, in 256ths of a sample.
     average: u32,
     counters: Counters,
 }
@@ -105,6 +107,7 @@ impl Player {
             unfinished: None,
             packet_samples: 0,
             output_rate: 44_100,
+            target: 0,
             average: 0,
             counters: Counters { packets: 0, missing: 0, damaged: 0, gaps: 0 },
         }
@@ -236,13 +239,15 @@ impl Player {
     pub fn pull(&mut self, out: &mut [i16]) -> bool {
         out.fill(0);
         let Some(format) = self.format else { return false };
-        let target = self.raw.unwrap_or(TARGET) * format.sample_rate / 1_000;
         match self.state {
             State::Stopped => return false,
             State::Filling => {
-                if self.waiting() < target {
+                let target = self.raw.unwrap_or(TARGET) * format.sample_rate / 1_000;
+                // The finest settings of SBC fill the memory first: a shorter line, then.
+                if self.waiting() < target && !self.packets.is_filling_up() {
                     return false;
                 }
+                self.target = target.min(self.waiting());
                 self.average = self.waiting() << 8;
                 self.state = State::Playing;
                 self.shaper.fade_in();
@@ -250,7 +255,7 @@ impl Player {
             State::Playing => {}
         }
 
-        let step = self.step(format.sample_rate, target, out.len());
+        let step = self.step(format.sample_rate, out.len());
         self.resampler.set_step(step);
         let mut done = 0;
         while done < out.len() {
@@ -273,15 +278,15 @@ impl Player {
 
     /// The clocks of the phone and of the box never agree. The box plays up to 0.2 %
     /// faster or slower, too little to be heard, to keep the line at its length.
-    fn step(&mut self, input_rate: u32, target: u32, samples: usize) -> u32 {
+    fn step(&mut self, input_rate: u32, samples: usize) -> u32 {
         const MOST: i64 = 1 << 32 >> 9;
         // The packets come in bursts: only the length over about four seconds means something.
         let weight = i64::from(samples as u32 * 16 / (self.output_rate / 256));
         let (now, average) = (i64::from(self.waiting()) << 8, i64::from(self.average));
         self.average = (average + (((now - average) * weight) >> 14)) as u32;
-        let excess = (i64::from(self.average >> 8) - i64::from(target)).clamp(-(1 << 20), 1 << 20);
+        let excess = (i64::from(self.average >> 8) - i64::from(self.target)).clamp(-(1 << 20), 1 << 20);
         // A line too long or too short by half asks for the most.
-        let correction = (audio::divide((excess * MOST * 2).unsigned_abs(), target) as i64 * excess.signum()).clamp(-MOST, MOST);
+        let correction = (audio::divide((excess * MOST * 2).unsigned_abs(), self.target) as i64 * excess.signum()).clamp(-MOST, MOST);
         let exact = audio::divide(u64::from(input_rate) << 32, self.output_rate);
         // The resampler counts in 65536ths of a sample; what is lost is far below a clock's error.
         ((exact as i64 + correction) >> 16) as u32

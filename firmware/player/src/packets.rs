@@ -41,6 +41,13 @@ impl Packets {
         self.samples
     }
 
+    /// Two thirds of the bytes are taken: the rest is for what comes in bursts, and for the end of
+    /// the buffer, where a packet may not fit.
+    pub fn is_filling_up(&self) -> bool {
+        let packets = (0..self.count).map(|i| self.packets[(self.first + i) % MOST]);
+        packets.map(|packet| usize::from(packet.length)).sum::<usize>() > ROOM * 2 / 3
+    }
+
     pub fn push(&mut self, bytes: &[u8], samples: u32) -> bool {
         let (Ok(length), Ok(samples_kept)) = (u16::try_from(bytes.len()), u16::try_from(samples)) else {
             return false;
@@ -156,7 +163,7 @@ mod tests {
     #[test]
     fn packets_cut_in_pieces_are_put_together() {
         let mut packets = Packets::new();
-        let piece = |n: u32| vec![n as u8; 700];
+        let piece = |n: u32| vec![n as u8; ROOM / 18];
         assert!(!packets.extend(&piece(0)), "nothing to add to");
         for n in 0..200 {
             assert!(packets.push(&piece(n), 1024) && packets.extend(&piece(n + 1)), "{n}");

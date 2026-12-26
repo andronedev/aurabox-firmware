@@ -171,3 +171,25 @@ fn a_lost_packet_is_hidden() {
     let apart = whole[end..].iter().zip(&holed[end..]).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
     assert!(apart < 300, "{apart}");
 }
+
+/// The finest setting offered, 603 kbit/s, fills the memory before the line has its usual length.
+#[test]
+fn the_heaviest_sound_starts_and_goes_on() {
+    let mut frame = vec![0x9C, 0xFD, 94, crc(&[&[0xFD, 94][..], &[0; 9]].concat())];
+    frame.resize(4 + 9 + 2 * 94, 0);
+    let mut phone = Phone { payload: [vec![5], frame.repeat(5)].concat(), sequence: 0 };
+    let mut player = Player::new();
+    player.start(Format { sample_rate: 48_000, ..FORMAT }, 48_077);
+    let (mut sent, mut silences) = (0, 0);
+    // Forty seconds, two packets at a time.
+    for block in 0..30_000u64 {
+        while sent <= block * 64 * 48_000 / 48_077 {
+            phone.send(&mut player);
+            phone.send(&mut player);
+            sent += 1_280;
+        }
+        silences += u32::from(!player.pull(&mut [0; 64]));
+    }
+    assert!(silences < 150, "{silences} blocks of silence");
+    assert_eq!(player.counters(), Counters { packets: player.counters().packets, missing: 0, damaged: 0, gaps: 0 });
+}

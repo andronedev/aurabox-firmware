@@ -52,11 +52,12 @@ The same serial port and commands are kept, so the original application should s
 
 ## Microphone rule
 
-The microphone must never be active (user's rule, 2026-12-24).
+The microphone must never be active without the owner's wish: the first rule of this project.
 
 | Firmware | How |
 |---|---|
 | Original | connect the serial channel only, never the hands-free profiles (HFP, HSP). A Mac takes the box as microphone by itself: check after each connection |
-| Ours | nothing to do: the box does not offer those profiles |
+| Ours, `speaker.bin` | nothing to do: the box does not offer those profiles, and cannot open it |
+| Ours, `speaker-calls.bin` | open during a call only, see [calls](calls.md) |
 
 Hardware option: remove the microphone from the main board.

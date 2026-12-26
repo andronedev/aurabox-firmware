@@ -55,7 +55,7 @@ Light goes from one to the next. Music, pulse and fire follow the sound. The sun
 | Phones | paired without a code. Open for 3 minutes at the first start, later by holding play. 8 remembered, 2 connected, one heard. The box calls its last phones when it wakes |
 | Codecs | AAC-LC first, or SBC up to bitpool 94; 44.1 or 48 kHz, mixed to mono |
 | 3.5 mm input | plugging a cable plays it and pauses the phone. **The last one to start is heard**: a phone that plays takes over, the cable comes back after. About 70 ms late (computed) |
-| Waiting line | 150 ms for Bluetooth, told to the phone so that videos stay in step |
+| Waiting line | 150 ms for Bluetooth, told to the phone so that videos stay in step. Shorter for the finest settings of SBC, which fill the memory first |
 | Clocks | the box follows the phone's by resampling, at most 0.2 % |
 | Lost packets | hidden by a short fade, no click |
 
@@ -124,7 +124,7 @@ The chip has 160 KB, and the program lives in it whole.
 | up to `0x826F00` | stack, on the boot ROM's |
 | `0x827000` | buffers of the serial port, the sound, the recorder |
 
-It is nearly full. The tests fail when less than 600 bytes of stack were never used; the lowest seen is 1420, and 852 with calls.
+It is nearly full. The tests fail when less than 600 bytes of stack were never used; the lowest seen is 1300, and 724 with calls.
 
 ## Tested in a simulated box
 
