@@ -4,7 +4,6 @@ use bluetooth::avrcp::Button;
 use bluetooth::host::Notice;
 use bluetooth::{Address, Event, LinkId, LinkKey};
 use product::control::{Command, Deframer, View, code};
-use product::product::SILENCE;
 use product::{Action, Power, Product};
 
 const PHONE: Address = Address([1; 6]);
@@ -79,7 +78,7 @@ impl Box {
     /// Once the last picture has gone away.
     fn is_dark(&mut self) -> bool {
         self.wait(400);
-        self.product.picture(&SILENCE).is_none()
+        self.product.picture(None).is_none()
     }
 }
 
@@ -231,7 +230,7 @@ fn the_original_application_still_works() {
         for action in this.actions() {
             if let Action::SendSerial(FIRST, message) = action {
                 answers.extend(
-                    message.as_bytes().iter().filter_map(|byte| deframer.push(*byte).map(<[u8]>::to_vec)),
+                    message.framed().as_bytes().iter().filter_map(|byte| deframer.push(*byte).map(<[u8]>::to_vec)),
                 );
             }
         }
@@ -258,6 +257,41 @@ fn the_home_reads_the_state_of_the_box() {
 }
 
 #[test]
+fn the_song_is_asked_shown_and_kept_in_pause() {
+    let mut this = Box::knowing(&[PHONE]);
+    this.connect(FIRST, PHONE);
+    this.wait(2_000);
+    this.actions();
+    this.product.event(FIRST, Event::StreamStarted);
+    this.wait(20_000);
+    let asked = |this: &mut Box| this.actions().iter().filter(|action| **action == Action::AskTrack(FIRST)).count();
+    assert_eq!(asked(&mut this), 0, "the clock needs nothing");
+    this.home(&[code::SET_VIEW, 11]);
+    this.wait(11_000);
+    assert_eq!(asked(&mut this), 3);
+
+    let before = this.product.picture(None);
+    this.product.event(FIRST, Event::Track { title: b"One", artist: b"Two" });
+    this.product.event(FIRST, Event::Position { length: Some(200_000), position: Some(65_000), is_playing: true });
+    this.wait(1_000);
+    let names = this.product.picture(None);
+    assert_ne!(names, before);
+    this.wait(9_000);
+    let time = this.product.picture(None);
+    assert_ne!(time, names);
+    this.product.event(FIRST, Event::Playing(false));
+    this.product.event(FIRST, Event::StreamSuspended);
+    this.wait(8_000);
+    assert_eq!(this.product.picture(None), time, "in pause, time stops");
+    // What another device says is not about this song.
+    this.product.event(SECOND, Event::Track { title: b"Three", artist: b"" });
+    this.wait(500);
+    assert_eq!(this.product.picture(None), time);
+    this.product.event(FIRST, Event::Disconnected(PHONE));
+    assert_eq!(this.product.picture(None), before);
+}
+
+#[test]
 fn time_goes_by_and_animations_loop() {
     let mut this = Box::new();
     this.product.event(FIRST, Event::Connected(PHONE));
@@ -272,12 +306,12 @@ fn time_goes_by_and_animations_loop() {
     }
     this.product.event(FIRST, Event::Paired { address: PHONE, key: LinkKey([7; 16]) });
     this.wait(2_000);
-    let first = this.product.picture(&SILENCE);
+    let first = this.product.picture(None);
     this.wait(100);
-    let second = this.product.picture(&SILENCE);
+    let second = this.product.picture(None);
     this.wait(100);
     assert_ne!(first, second);
-    assert_eq!(first, this.product.picture(&SILENCE));
+    assert_eq!(first, this.product.picture(None));
     assert_eq!(this.home(&[code::GET_VIEW])[3], 0x0A);
     assert_eq!(Command::read(&[code::SET_VIEW, 0]), Some(Command::SetView(View::Clock)));
 }

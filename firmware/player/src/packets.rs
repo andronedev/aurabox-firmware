@@ -2,7 +2,7 @@
 //! packet keeps its place in it, empty.
 
 /// Phone calls need some of that memory.
-const ROOM: usize = if cfg!(feature = "calls") { 10 } else { 12 } * 1024;
+const ROOM: usize = if cfg!(feature = "calls") { 10 } else { 11 } * 1024;
 const MOST: usize = 64;
 
 #[derive(Clone, Copy)]

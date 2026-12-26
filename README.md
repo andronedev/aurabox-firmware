@@ -2,9 +2,9 @@
 
 The Aurabox is a Bluetooth speaker with a screen of 10 by 10 lights, sold in 2015. This firmware, in Rust, replaces the one it came with: better sound, a menu, new scenes, a standby it wakes from by itself, and an open protocol. It works alone; nothing goes through an account or an application.
 
-![Ten views](docs/images/views.gif)
+![The views](docs/images/views.gif)
 
-> **State.** Phones, sound, screen, buttons and standby have been used on a real box, run from its memory. The rest passes its tests in a simulated box. **Installing it for good has not been done on a real box yet.** The [table below](#what-is-proven) says which is which.
+> **State.** Phones, sound, screen, buttons and standby have been used on a real box, and the firmware is **installed for good on one** since 2026-12-26. The rest passes its tests in a simulated box. The [table below](#what-is-proven) says which is which.
 
 ## Before and after
 
@@ -17,7 +17,9 @@ The Aurabox is a Bluetooth speaker with a screen of 10 by 10 lights, sold in 201
 | Phones | not studied | 8 remembered, 2 connected, the last ones called when it wakes |
 | Volume | the application's command does nothing | one volume, shared with the phone |
 | Standby | none, off is off | wakes for a phone, a cable, the alarm, a button or a command |
-| Views | 8 | the same, and **pulse, fire and rain** |
+| Views | 8 | the same, and **song, pulse, fire and rain** |
+| Title, artist and time of the song | not studied | **yes**, when the phone gives them |
+| Views that follow the music | not studied | each octave on its own, and the **beat** |
 | Settings without an application | not studied | all in a **menu** on the box |
 | Alarm | once, 60 s | every day, sunrise, growing ring, snooze |
 | Sleep timer | stops at once | fades out |
@@ -68,10 +70,14 @@ Over USB, box closed. The original is saved first, and can be put back. Only one
 | Phones, AAC, buttons, bass boost, standby | yes | **yes**: 3 min 50 s without a lost packet, processor 54 % busy, phone back in 0.3 s |
 | SBC, two phones | yes | no |
 | Normal sound of today | yes | **yes**, measured and chosen by ear. Bass boost of today: not heard |
-| Menu, alarm, sleep timer, 3.5 mm input | yes | no |
+| Menu, views | yes | **yes** |
+| Song, title and beat | yes, and on eight real songs | no |
+| Alarm, sleep timer, 3.5 mm input | yes | no |
 | Calls | yes | no. It is not known yet if the radio gives the voice |
 | Backup of the original | yes | **yes**, two identical reads |
-| Install, update, restore, cable pulled in the middle | yes | no |
+| Install | yes | **yes**, once |
+| Restore | yes | rehearsed: the way back was tried before installing |
+| Update, cable pulled in the middle | yes | no |
 | [Player for Music Assistant](home/README.md) | yes, with a real Sendspin server | no |
 
 The simulated box runs the real program on an emulated chip, with a simulated phone on the other side:

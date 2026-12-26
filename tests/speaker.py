@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "tools"))
-from bumble import a2dp, avdtp, core, hci, hfp, l2cap, rfcomm
+from bumble import a2dp, avdtp, avrcp, core, hci, hfp, l2cap, rfcomm
 from bumble.device import Device
 from bumble.host import Host
 from bumble.link import LocalLink
@@ -409,6 +409,52 @@ async def test_the_home_switches_it_off_and_on(world):
     state = await ask(0xE1)
     assert state[4] == 1 and state[10] == 25, f"on, 25 degrees: {list(state)}"
     assert world.chip.is_lit()
+
+
+class Player(avrcp.Protocol):
+    """The application of the phone that plays: what Bumble does not answer."""
+    title, artist, length, position, status = "Été 91", "愛 Noir", 200_000, 61_000, avrcp.PlayStatus.PLAYING
+
+    def __init__(self):
+        delegate = avrcp.Delegate([avrcp.EventId.PLAYBACK_STATUS_CHANGED, avrcp.EventId.TRACK_CHANGED])
+        delegate.playback_status = self.status
+        super().__init__(delegate)
+
+    def _on_command_pdu(self, pdu_id, pdu):
+        if pdu_id != avrcp.PduId.GET_ELEMENT_ATTRIBUTES: return super()._on_command_pdu(pdu_id, pdu)
+        assert pdu == bytes(8) + bytes([2, 0, 0, 0, 1, 0, 0, 0, 2]), pdu.hex()
+        utf8 = avrcp.CharacterSetId.UTF_8
+        names = [avrcp.MediaAttribute(avrcp.MediaAttributeId.TITLE, utf8, self.title), avrcp.MediaAttribute(avrcp.MediaAttributeId.ARTIST_NAME, utf8, self.artist)]
+        self.stable(self.receive_command_state.transaction_label, avrcp.GetElementAttributesResponse(names))
+        self.receive_command_state = None
+
+    def _on_get_play_status_command(self, label, command):
+        self.stable(label, avrcp.GetPlayStatusResponse(self.length, self.position, self.status))
+
+    def stable(self, label, response):
+        self.send_avrcp_response(label, avrcp.avc.ResponseFrame.ResponseCode.IMPLEMENTED_OR_STABLE, response)
+
+
+async def test_the_song_and_its_time(world):
+    connection = await world.connect()
+    ask = await home(world, connection)
+    player = Player()
+    await player.connect(connection)
+    await ask(0x45, 11)
+    await world.play(connection, encode_aac(44100, 12, 1000))
+    seen = []
+    for _ in range(110):
+        await world.wait(100)
+        seen.append(world.chip.picture())
+    moving = [picture for picture in seen if "W" in picture]
+    if not HAS_CALLS:  # white, the title; cyan, the artist
+        assert len(set(moving)) > 15, "the title goes by"
+        assert any("C" in picture for picture in seen), "and the artist"
+    # Asked again and again, the phone always says 1:01: the time of the box starts from there.
+    rows = seen[-1].split("\n")
+    assert [row[6:9] for row in rows[:5]] == [".Y.", "YY.", ".Y.", ".Y.", "YYY"], seen[-1]
+    assert sum(row[4:6].count("G") for row in rows) == 6, seen[-1]
+    assert "BlocksMissing" not in await world.end()
 
 
 async def test_every_filter_at_48_khz(world):

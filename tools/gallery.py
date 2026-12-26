@@ -11,7 +11,7 @@ ROOT = Path(__file__).parent.parent
 OUT = ROOT / "docs/images"
 COLORS = ["#17181c", "#ff4338", "#2fe06a", "#ffc928", "#3f6bff", "#ff4fd0", "#35dcf2", "#fbfbff"]
 CASE, LABEL = "#0b0c0e", "#9aa0aa"
-VIEWS = ["clock", "music", "pulse", "fire", "rain", "temperature", "forest", "rainbow", "party", "sunrise"]
+VIEWS = ["clock", "song", "names", "music", "pulse", "fire", "party", "rain", "temperature", "forest", "rainbow", "sunrise"]
 MENU = ["brightness", "sound", "lamp", "sleep", "alarm", "clock", "unit"]
 OTHERS = ["volume", "battery", "bass-boost", "pairing", "paired", "cable", "play", "pause", "next"]
 CALLS = ["call-in", "in-call", "call-muted"]
@@ -19,12 +19,15 @@ CALLS = ["call-in", "in-call", "call-muted"]
 
 def screens():
     """{name: [picture]}"""
-    done = subprocess.run(["cargo", "run", "-q", "-p", "product", "--example", "gallery", "--features", "calls"], cwd=ROOT / "firmware",
-                          capture_output=True, text=True, check=True)
     found = {}
-    for line in done.stdout.splitlines():
-        name, _, *rows = line.split()
-        found.setdefault(name, []).append(rows)
+    for features in ("", "calls"):
+        done = subprocess.run(["cargo", "run", "-q", "-p", "product", "--example", "gallery", "--features", features],
+                              cwd=ROOT / "firmware", capture_output=True, text=True, check=True)
+        new = {}
+        for line in done.stdout.splitlines():
+            name, _, *rows = line.split()
+            new.setdefault(name, []).append(rows)
+        found = new | found
     return found
 
 
@@ -57,8 +60,8 @@ def main():
     found = screens()
     frames = []
     for i in range(50):
-        cells = [(name, found[name][min(i * 2, 99) if name != "sunrise" else i % len(found[name])]) for name in VIEWS]
-        frames.append(sheet(cells, 5, 8))
+        cells = [(name, found[name][min(i * 2, 99) if len(found[name]) == 100 else i % len(found[name])]) for name in VIEWS]
+        frames.append(sheet(cells, 6, 8))
     palette = frames[10].quantize(48)
     frames = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]
     frames[0].save(OUT / "views.gif", save_all=True, append_images=frames[1:], duration=80, loop=0, optimize=True)

@@ -106,7 +106,7 @@ impl Calls {
             self.is_waiting = false;
             self.step = (self.step + 1).min(START.len());
         } else if let Some(rest) = line.strip_prefix(b"+CIND:") {
-            if rest.contains(&b'"') {
+            if rest.iter().any(|byte| *byte == b'"') {
                 // ("call",(0,1)),("callsetup",(0-3)): the names are between quotes.
                 for (i, name) in (1..).zip(rest.split(|byte| *byte == b'"').skip(1).step_by(2)) {
                     match name {

@@ -4,16 +4,18 @@
 use bluetooth::avrcp::Button;
 use bluetooth::host::{LINKS, Notice};
 use bluetooth::{Address, Event, LinkId, LinkKey};
-use display::{Canvas, Color, SIZE};
+use display::{Canvas, Color, Packed, SIZE};
 use sensors::{BUTTONS, Debounce, Key, battery_level};
 
 use crate::clock::{Alarm, Clock, Date, SLEEPS, Time};
 use crate::control::{self, Command, Deframer, Message, View, code};
+use crate::hearing::{Hearing, Loudness};
 use crate::kept::Settings;
 use crate::menu::{self, Menu, Repeat, Values};
 use crate::phones::Phones;
 use crate::press::{Press, Presses};
-use crate::scenes::{self, FOLDS, Levels, Scenery, Track};
+use crate::scenes::{self, Beat, FOLDS, Levels, Scenery, Track};
+use crate::song::Song;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Power {
@@ -30,6 +32,8 @@ pub enum Action {
     Disconnect(LinkId),
     Press(LinkId, Button),
     TellVolume(LinkId, u8),
+    /// The phone is asked what it plays.
+    AskTrack(LinkId),
     SendSerial(LinkId, Message),
     SendHome(LinkId, Message),
     Tune(u8, [i32; 5]),
@@ -41,7 +45,8 @@ pub enum Action {
     Save,
 }
 
-const ACTIONS: usize = 24;
+/// Far more than one event asks for.
+const ACTIONS: usize = 16;
 
 /// Volumes go from 0 to 127, as phones count them.
 pub const FULL_VOLUME: u8 = 127;
@@ -68,6 +73,8 @@ const STEP: u32 = 40;
 const SLIDE: usize = 2;
 /// The white dots of the music fall by one row in this time.
 const PEAK_FALL: u32 = 120;
+/// Without a beat for this long, the music has none.
+const BEAT_TIME: u32 = 1_500;
 /// How often an empty battery is told.
 const EMPTY_NOTICE: u32 = 60_000;
 
@@ -107,7 +114,7 @@ struct Peer {
 }
 
 struct Pictures {
-    frames: [Option<Canvas>; FRAMES],
+    frames: [Option<Packed>; FRAMES],
     delay: u32,
     since: u32,
 }
@@ -129,7 +136,7 @@ impl Pictures {
     fn now(&self, now: u32) -> Option<Canvas> {
         let count = self.frames.iter().take_while(|frame| frame.is_some()).count().max(1);
         let step = now.wrapping_sub(self.since) / self.delay;
-        self.frames[step as usize % count].clone()
+        self.frames[step as usize % count].map(|picture| picture.unpacked())
     }
 }
 
@@ -155,6 +162,12 @@ pub struct Product {
     folding: Option<u32>,
     peaks: Levels,
     peaks_since: u32,
+    hearing: Hearing,
+    beat_count: u32,
+    last_beat: Option<u32>,
+    song: Song,
+    /// The link the song was asked to.
+    singer: Option<LinkId>,
     told_empty: u32,
     alarm: Alarm,
     /// Since when it rings, and whether the box was on before.
@@ -218,8 +231,13 @@ impl Product {
             repeat: Repeat::new(),
             leaving: None,
             folding: Some(0),
-            peaks: SILENCE,
+            peaks: [0; SIZE],
             peaks_since: 0,
+            hearing: Hearing::new(),
+            beat_count: 0,
+            last_beat: None,
+            song: Song::new(),
+            singer: None,
             told_empty: 0,
             alarm: Alarm { is_on: false, hour: 7, minute: 0, scene: 0 },
             ringing: None,
@@ -663,6 +681,10 @@ impl Product {
             Event::Disconnected(_) => {
                 *peer = Peer::default();
                 self.stopped(link);
+                if self.singer == Some(link) {
+                    self.singer = None;
+                    self.song.forget(self.now);
+                }
             }
             Event::Paired { address, key } => {
                 self.phones.remember(address, key);
@@ -688,7 +710,22 @@ impl Product {
                 peer.is_streaming = false;
                 self.stopped(link);
             }
-            Event::Playing(is_playing) => peer.is_playing = is_playing,
+            Event::Playing(is_playing) => {
+                peer.is_playing = is_playing;
+                if self.singer == Some(link) {
+                    self.song.set_playing(is_playing, self.now);
+                    self.song.ask_soon(self.now);
+                }
+            }
+            Event::TrackChanged if self.singer == Some(link) => self.song.ask_soon(self.now),
+            #[cfg(not(feature = "calls"))]
+            Event::Track { title, artist } if self.singer == Some(link) => {
+                self.song.set_names(title, artist, self.now);
+            }
+            Event::Position { length, position, is_playing } if self.singer == Some(link) => {
+                self.song.set_position(length, position, is_playing, self.now);
+            }
+            Event::TrackChanged | Event::Track { .. } | Event::Position { .. } => {}
             Event::Volume(volume) => {
                 self.volume = volume.min(FULL_VOLUME);
                 if self.power == Power::On {
@@ -703,7 +740,7 @@ impl Product {
                         let length = command.len();
                         body[..length].copy_from_slice(command);
                         let answer = self.obey(link, &body[..length]);
-                        self.act(Action::SendSerial(link, answer.framed()));
+                        self.act(Action::SendSerial(link, answer));
                     }
                 }
             }
@@ -929,9 +966,10 @@ impl Product {
 
     fn next_view(&mut self) {
         // The original's order, then ours. The countdown needs the application.
-        const CYCLE: [View; 10] = [
+        const CYCLE: [View; 11] = [
             View::Clock,
             View::Temperature,
+            View::Song,
             View::Music,
             View::Pulse,
             View::Fire,
@@ -956,7 +994,7 @@ impl Product {
         }
     }
 
-    fn show_picture(&mut self, index: u8, delay: u8, picture: Canvas) {
+    fn show_picture(&mut self, index: u8, delay: u8, picture: Packed) {
         const UNIT: u32 = 100;
         if index == 0 {
             self.pictures.clear();
@@ -998,6 +1036,28 @@ impl Product {
             self.call = Some((rank, now.wrapping_add(u32::MAX / 4)));
             self.act(Action::Connect(address));
         }
+        self.follow_song();
+    }
+
+    /// The views that tell the track, or on which the name of a new one goes by.
+    fn has_names(&self) -> bool {
+        matches!(self.view, View::Song | View::Music | View::Pulse)
+    }
+
+    /// Asks the phone that is heard what it plays, when the view tells it.
+    fn follow_song(&mut self) {
+        // A phone in pause stays: its track is still there.
+        if self.source.is_some() && self.singer != self.source {
+            self.singer = self.source;
+            self.song.forget(self.now);
+        }
+        if let Some(link) = self.singer
+            && self.power == Power::On
+            && self.has_names()
+            && self.song.has_to_ask(self.now)
+        {
+            self.act(Action::AskTrack(link));
+        }
     }
 
     fn is_empty(&self) -> bool {
@@ -1005,8 +1065,8 @@ impl Product {
     }
 
     /// The picture of the moment and its brightness from 0 to 7, or nothing when the
-    /// screen has to be off.
-    pub fn picture(&mut self, levels: &Levels) -> Option<(Canvas, u8)> {
+    /// screen has to be off. `loudness` is the music since the last picture, when there is some.
+    pub fn picture(&mut self, loudness: Option<&Loudness>) -> Option<(Canvas, u8)> {
         let folding = self.fold_step();
         let step = match (self.power, folding) {
             (Power::Standby, None | Some(FOLDS)) => return None,
@@ -1014,8 +1074,17 @@ impl Product {
             (Power::On, Some(step)) => FOLDS - step,
             (Power::On, None) => 0,
         };
-        self.follow_peaks(levels);
-        let mut picture = self.content(levels);
+        let (levels, has_beat) = match loudness {
+            Some(loudness) => self.hearing.hear(loudness),
+            None => ([0; SIZE], false),
+        };
+        self.follow_peaks(&levels);
+        if has_beat {
+            self.beat_count = self.beat_count.wrapping_add(1);
+            self.last_beat = Some(self.now);
+        }
+        self.last_beat = self.last_beat.filter(|last| self.now.wrapping_sub(*last) < BEAT_TIME);
+        let mut picture = self.content(&levels);
         if step > 0 {
             picture = scenes::fold(&picture, step);
         }
@@ -1061,6 +1130,14 @@ impl Product {
         if let Some(picture) = self.pictures.now(now) {
             return picture;
         }
+        let is_told = !self.is_input_heard();
+        #[cfg(not(feature = "calls"))]
+        if is_told
+            && self.has_names()
+            && let Some(names) = self.song.names(self.view == View::Song, now)
+        {
+            return names;
+        }
         let scenery = Scenery {
             time: self.clock.time(),
             has_12_hours: self.has_12_hours,
@@ -1069,6 +1146,8 @@ impl Product {
             lamp: self.lamp,
             levels: *levels,
             peaks: self.peaks,
+            beat: Beat { count: self.beat_count, age: self.last_beat.map(|last| now.wrapping_sub(last)) },
+            progress: self.song.progress(now).filter(|_| is_told),
             countdown: 0,
         };
         let picture = scenes::view(self.view, &scenery, now);
@@ -1081,6 +1160,3 @@ impl Product {
         scenes::slide(&scenes::view(old, &scenery, now), &picture, step)
     }
 }
-
-/// Nothing is playing.
-pub const SILENCE: Levels = [0; SIZE];

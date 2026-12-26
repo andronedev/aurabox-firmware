@@ -4,6 +4,8 @@
 pub const TAPS: usize = 16;
 pub const PHASES: usize = 32;
 
+// Where there is room left without phone calls: see `ram/speaker.ld`.
+#[cfg_attr(all(target_arch = "arm", not(feature = "calls")), unsafe(link_section = ".low"))]
 #[rustfmt::skip]
 pub static ROWS: [[i16; TAPS]; PHASES + 1] = [
     [58, -201, 486, -928, 1483, -2043, 2462, 30101, 2462, -2043, 1483, -928, 486, -201, 58, 0],

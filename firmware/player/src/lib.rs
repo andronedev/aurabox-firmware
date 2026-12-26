@@ -183,9 +183,9 @@ impl Player {
         self.shaper.set_sound(sound);
     }
 
-    /// How loud the music is in ten bands, the lowest first, each from 0 to 10.
-    pub fn levels(&mut self) -> [u8; 10] {
-        self.analyser.levels()
+    /// How loud each octave has been since the last call, for the screen: see `Analyser`.
+    pub fn loudness(&mut self) -> [Option<u16>; 10] {
+        self.analyser.loudness()
     }
 
     /// Takes a packet of the phone. When the line is full the packet is lost.

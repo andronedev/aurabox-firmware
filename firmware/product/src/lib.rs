@@ -4,13 +4,16 @@
 
 #[cfg(feature = "calls")]
 mod calls;
+mod beat;
 pub mod clock;
 pub mod control;
+pub mod hearing;
 pub mod kept;
 pub mod menu;
 pub mod phones;
 pub mod press;
 pub mod product;
 pub mod scenes;
+pub mod song;
 
 pub use product::{Action, Power, Product};

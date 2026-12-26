@@ -38,6 +38,8 @@ mod operation {
 
 mod pdu {
     pub const CAPABILITIES: u8 = 0x10;
+    pub const ATTRIBUTES: u8 = 0x20;
+    pub const PLAY_STATUS: u8 = 0x30;
     pub const REGISTER: u8 = 0x31;
     pub const ABORT_CONTINUING: u8 = 0x41;
     pub const SET_VOLUME: u8 = 0x50;
@@ -45,7 +47,14 @@ mod pdu {
 
 mod notification {
     pub const STATUS: u8 = 1;
+    pub const TRACK: u8 = 2;
     pub const VOLUME: u8 = 13;
+}
+
+/// What is asked about a track.
+mod attribute {
+    pub const TITLE: u8 = 1;
+    pub const ARTIST: u8 = 2;
 }
 
 const INVALID_COMMAND: u8 = 0;
@@ -89,6 +98,14 @@ impl Remote {
                 &[kind::CONTROL, PANEL, operation::PASS_THROUGH, button as u8 | state, 0],
             ]);
         }
+    }
+
+    /// Asks for the name of the track, its length and how far it is.
+    pub fn ask_track(&mut self, output: &mut dyn Send) {
+        // Eight zeros mean the track that plays; then two names.
+        const NAMES: [u8; 17] = [0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, attribute::TITLE, 0, 0, 0, attribute::ARTIST];
+        self.request(kind::STATUS, pdu::ATTRIBUTES, &NAMES, output);
+        self.request(kind::STATUS, pdu::PLAY_STATUS, &[], output);
     }
 
     /// The volume of the box, from 0 to 127, after a change made on the box.
@@ -201,17 +218,45 @@ impl Remote {
         match (kind, pdu) {
             (kind::STABLE, pdu::CAPABILITIES) => {
                 body.take(2);
-                if body.0.contains(&notification::STATUS) {
-                    self.register(notification::STATUS, output);
+                for event in body.0 {
+                    if matches!(*event, notification::STATUS | notification::TRACK) {
+                        self.register(*event, output);
+                    }
                 }
             }
-            (kind::INTERIM | kind::CHANGED, pdu::REGISTER) if body.u8() == Some(notification::STATUS) => {
-                if let Some(status) = body.u8() {
+            (kind::STABLE, pdu::ATTRIBUTES) => {
+                let (mut title, mut artist): (&[u8], &[u8]) = (&[], &[]);
+                for _ in 0..body.u8().unwrap_or(0) {
+                    let (Some([_, _, _, name]), Some(_charset), Some(length)) = (body.array(), body.be16(), body.be16())
+                    else {
+                        break;
+                    };
+                    // The end of a long name may be in a packet that is not asked for.
+                    let text = body.take(usize::from(length).min(body.0.len())).unwrap_or(&[]);
+                    match name {
+                        attribute::TITLE => title = text,
+                        attribute::ARTIST => artist = text,
+                        _ => {}
+                    }
+                }
+                notify(Event::Track { title, artist });
+            }
+            (kind::STABLE, pdu::PLAY_STATUS) => {
+                if let (Some(length), Some(position), Some(status)) = (body.array(), body.array(), body.u8()) {
+                    let known = |ms: [u8; 4]| Some(u32::from_be_bytes(ms)).filter(|ms| *ms != u32::MAX);
+                    notify(Event::Position { length: known(length), position: known(position), is_playing: status == 1 });
+                }
+            }
+            (kind::INTERIM | kind::CHANGED, pdu::REGISTER) => {
+                let Some(event @ (notification::STATUS | notification::TRACK)) = body.u8() else { return };
+                if event == notification::TRACK {
+                    notify(Event::TrackChanged);
+                } else if let Some(status) = body.u8() {
                     notify(Event::Playing(status == 1));
                 }
                 // A notification is sent once, then has to be asked for again.
                 if kind == kind::CHANGED {
-                    self.register(notification::STATUS, output);
+                    self.register(event, output);
                 }
             }
             _ => {}

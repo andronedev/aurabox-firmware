@@ -4,7 +4,7 @@
 //! with 01, 02 and 03 escaped inside. On the channel of the home, where packets keep
 //! their bounds, it is `command | data`.
 
-use display::{Canvas, Color, SIZE};
+use display::{Color, Packed};
 
 use crate::clock::{Alarm, Date, Time};
 
@@ -80,22 +80,20 @@ fn sum(bytes: &[u8]) -> u16 {
     bytes.iter().fold(0, |sum, byte| sum.wrapping_add(u16::from(*byte)))
 }
 
-/// A short message ready to be sent.
+/// Bytes ready to be sent, at most `N`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Message {
-    bytes: [u8; 40],
+pub struct Bytes<const N: usize> {
+    bytes: [u8; N],
     length: u8,
 }
 
-impl Message {
-    /// At most 16 bytes, so that the frame still fits once escaped.
-    pub fn new(body: &[u8]) -> Self {
-        let mut message = Self { bytes: [0; 40], length: 0 };
-        for byte in &body[..body.len().min(16)] {
-            message.push(*byte);
-        }
-        message
-    }
+/// An answer: small, for many of them wait their turn.
+pub type Message = Bytes<16>;
+/// The same on the serial port, once escaped.
+pub type Frame = Bytes<40>;
+
+impl<const N: usize> Bytes<N> {
+    const EMPTY: Self = Self { bytes: [0; N], length: 0 };
 
     fn push(&mut self, byte: u8) {
         self.bytes[usize::from(self.length)] = byte;
@@ -105,13 +103,25 @@ impl Message {
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes[..self.length.into()]
     }
+}
+
+impl Message {
+    /// At most 16 bytes.
+    pub fn new(body: &[u8]) -> Self {
+        let mut message = Self::EMPTY;
+        for byte in body {
+            message.push(*byte);
+        }
+        message
+    }
 
     /// As the serial port expects it.
-    pub fn framed(&self) -> Self {
+    #[inline(never)]
+    pub fn framed(&self) -> Frame {
         let body = self.as_bytes();
         let length = (body.len() as u16 + 2).to_le_bytes();
         let check = sum(&length).wrapping_add(sum(body)).to_le_bytes();
-        let mut frame = Self { bytes: [0; 40], length: 0 };
+        let mut frame = Frame::EMPTY;
         frame.push(START);
         for byte in length.iter().chain(body).chain(&check) {
             if (START..=ESCAPE).contains(byte) {
@@ -140,10 +150,11 @@ pub enum View {
     Pulse,
     Fire,
     Rain,
+    Song,
 }
 
 impl View {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Clock,
         Self::Temperature,
         Self::Lamp,
@@ -155,11 +166,10 @@ impl View {
         Self::Pulse,
         Self::Fire,
         Self::Rain,
+        Self::Song,
     ];
 }
 
-/// Lets a picture be boxed in a command without an allocator.
-#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     SetVolume(u8),
@@ -168,8 +178,8 @@ pub enum Command {
     SetTime(Time, Date),
     /// 0 is off, 255 the brightest.
     SetBrightness(u8),
-    Show(Canvas),
-    ShowFrame { index: u8, delay: u8, picture: Canvas },
+    Show(Packed),
+    ShowFrame { index: u8, delay: u8, picture: Packed },
     SetView(View),
     GetView,
     SetLamp(Color),
@@ -306,17 +316,14 @@ fn read_color(value: u8) -> Option<Color> {
 }
 
 /// Two pixels per byte, the low half first, row by row.
-fn read_picture(bytes: &[u8]) -> Option<Canvas> {
-    let bytes: &[u8; SIZE * SIZE / 2] = bytes.try_into().ok()?;
-    Some(Canvas::from_fn(|x, y| {
-        let i = y * SIZE + x;
-        Color::from_bits(bytes[i / 2] >> (4 * (i % 2)) & 7).unwrap_or(Color::Black)
-    }))
+fn read_picture(bytes: &[u8]) -> Option<Packed> {
+    bytes.try_into().ok().map(Packed)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use display::Canvas;
 
     fn unframe(bytes: &[u8]) -> Vec<Vec<u8>> {
         let mut deframer = Deframer::new();
@@ -361,7 +368,7 @@ mod tests {
         expected.set(0, 0, Color::Red);
         expected.set(1, 0, Color::Green);
         expected.set(9, 9, Color::White);
-        assert_eq!(picture, expected);
+        assert_eq!(picture.unpacked(), expected);
         assert_eq!(Command::read(&body[..54]), None);
     }
 }

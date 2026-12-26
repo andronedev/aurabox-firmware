@@ -1,6 +1,6 @@
 # Install, update, go back
 
-> **Not yet done on a real box.** The program has run on one, from its RAM. Installing it for good has only been tested against a simulated box, cut at every step. Until this line is gone, you would be among the first.
+> **Done on one real box**, on 2026-12-26: rehearsal, then install. Update, and a cable pulled in the middle, have only been tested against a simulated box.
 
 Everything goes through the USB port, box closed. Nothing is written before the original is saved.
 
@@ -23,8 +23,8 @@ With Rust 1.99.0, a fresh copy gives these files, byte for byte (`shasum -a 256 
 
 | File | SHA-256 |
 |---|---|
-| `speaker.bin` | `ee42ca33810576dc963d1e7fde1c716a71a505cf9f117411faef6d469074d1c0` |
-| `speaker-calls.bin` | `fcf02812f4e550fa3546854e11e44dba2717f139b70b7b456f10c90b14c8b32c` |
+| `speaker.bin` | `350d4cdc1030caadcee64dc74c23ec159acf7f274c2ba25e0afbe804ea620a72` |
+| `speaker-calls.bin` | `7df62c6800fb64627b760c637ec0687ecc20e5626cec45a84b57d1194b8c139c` |
 
 ## USB boot
 

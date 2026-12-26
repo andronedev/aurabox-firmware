@@ -9,5 +9,8 @@ bluetooth = { path = "../bluetooth" }
 display = { path = "../display" }
 sensors = { path = "../sensors" }
 
+[dev-dependencies]
+player = { path = "../player" }
+
 [features]
 calls = ["bluetooth/calls"]

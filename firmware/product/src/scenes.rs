@@ -6,6 +6,7 @@ use display::{Canvas, Color, SIZE};
 use crate::clock::{Alarm, SLEEPS, Time};
 use crate::control::View;
 use crate::menu::{Item, Menu, Values};
+use crate::song::Progress;
 
 /// How loud each column of the music view is, from 0 to `SIZE`.
 pub type Levels = [u8; SIZE];
@@ -50,8 +51,25 @@ pub struct Scenery {
     pub levels: Levels,
     /// The highest each column has been lately.
     pub peaks: Levels,
+    pub beat: Beat,
+    /// Of the track that plays, when the phone tells it.
+    pub progress: Option<Progress>,
     /// Seconds left before the end of the countdown.
     pub countdown: u32,
+}
+
+/// The beat of the music.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Beat {
+    pub count: u32,
+    /// Milliseconds since the last one, or nothing when the music has none.
+    pub age: Option<u32>,
+}
+
+impl Beat {
+    fn is_just(self, ms: u32) -> bool {
+        self.age.is_some_and(|age| age < ms)
+    }
 }
 
 pub fn view(view: View, scenery: &Scenery, now: u32) -> Canvas {
@@ -61,12 +79,13 @@ pub fn view(view: View, scenery: &Scenery, now: u32) -> Canvas {
         View::Lamp => Canvas::from_fn(|_, _| scenery.lamp),
         View::Music => music(&scenery.levels, &scenery.peaks),
         View::Forest => forest(now),
-        View::Party => party(now),
+        View::Party => party(scenery.beat, now),
         View::Rainbow => rainbow(now),
         View::Countdown => clock(Some(split(scenery.countdown)), false),
-        View::Pulse => pulse(&scenery.levels, now),
-        View::Fire => fire(now),
+        View::Pulse => pulse(&scenery.levels, scenery.beat, now),
+        View::Fire => fire(&scenery.levels, scenery.beat, now),
         View::Rain => rain(now),
+        View::Song => song(scenery.progress, scenery.beat),
     }
 }
 
@@ -149,16 +168,40 @@ fn music(levels: &Levels, peaks: &Levels) -> Canvas {
     })
 }
 
-/// A diamond that swells with the bass. Its colour turns slowly.
-fn pulse(levels: &Levels, now: u32) -> Canvas {
-    let bass = levels[..4].iter().map(|level| u32::from(*level)).sum::<u32>() / 4;
-    let turn = (now / 4_000) as usize;
-    let radius = 1 + bass * 9 / 10;
-    Canvas::from_fn(|x, y| match (from_middle(x) + from_middle(y)).cmp(&radius) {
-        core::cmp::Ordering::Less => RAINBOW[(turn + 3) % 6],
-        core::cmp::Ordering::Equal => RAINBOW[(turn + 4) % 6],
-        core::cmp::Ordering::Greater => Color::Black,
+/// A diamond that swells with the bass, and a ring that leaves it on each beat. The colours
+/// change every four beats, or slowly without one.
+fn pulse(levels: &Levels, beat: Beat, now: u32) -> Canvas {
+    const PACE: u32 = 45;
+    let bass = levels[1..4].iter().map(|level| u32::from(*level)).sum::<u32>() / 3;
+    let turn = if beat.age.is_some() { beat.count / 4 } else { now / 4_000 } as usize;
+    let radius = bass * 2 / 3;
+    let ring = beat.age.map(|age| radius + 1 + age / PACE);
+    Canvas::from_fn(|x, y| match from_middle(x) + from_middle(y) {
+        far if far < radius => RAINBOW[(turn + 3) % 6],
+        far if far == radius => RAINBOW[(turn + 4) % 6],
+        far if Some(far) == ring => Color::White,
+        _ => Color::Black,
     })
+}
+
+/// How far the track is: minutes above seconds, and between them a column that fills from the
+/// bottom, full at the end. Without anything to tell, a note that jumps on the beat.
+fn song(progress: Option<Progress>, beat: Beat) -> Canvas {
+    let Some(Progress { seconds, done }) = progress else {
+        let note = draw(&NOTE, Color::Magenta);
+        let drop = usize::from(!beat.is_just(120)) + 1;
+        return Canvas::from_fn(|x, y| if y >= drop { note.get(x, y - drop) } else { Color::Black });
+    };
+    // Hours and minutes for a long mix.
+    let (top, bottom) = if seconds < 6_000 { (seconds / 60, seconds % 60) } else { (seconds / 3_600, seconds / 60 % 60) };
+    let mut canvas = numbers(Some(top.min(99) as u8), Some(bottom as u8), [Color::Yellow, Color::Magenta], false);
+    if let Some(done) = done {
+        for i in 0..2 * SIZE {
+            let color = if i < done as usize { Color::Green } else { Color::Blue };
+            canvas.set(4 + i % 2, SIZE - 1 - i / 2, color);
+        }
+    }
+    canvas
 }
 
 /// From 0 for the two dots in the middle to 4 for the edges.
@@ -166,16 +209,22 @@ fn from_middle(v: usize) -> u32 {
     (2 * v as i32 - 9).unsigned_abs() / 2
 }
 
-/// Tongues that rise and fall each at their pace, with a spark now and then.
-fn fire(now: u32) -> Canvas {
+/// Tongues that rise and fall each at their pace, with a spark now and then. Music feeds them:
+/// each band its place, and all of them on a beat.
+fn fire(levels: &Levels, beat: Beat, now: u32) -> Canvas {
     let step = now / 90;
+    let is_silent = levels.iter().all(|level| *level == 0);
+    let blast = u32::from(beat.is_just(90)) + u32::from(beat.is_just(180));
     Canvas::from_fn(|x, y| {
         let height = (SIZE - 1 - y) as u32;
+        // The bass in the middle, where the fire is high.
+        let level = u32::from(levels[2 * from_middle(x) as usize + x % 2]);
         let x = x as u32;
         // Between two heights drawn at random, one step in four.
         let random = |i: u32| noise(x, i) % 5 + (4 - from_middle(x as usize)) * 3 / 4;
         let phase = step + noise(x, 7) % 4;
         let tongue = (random(phase / 4) * (4 - phase % 4) + random(phase / 4 + 1) * (phase % 4)) / 4 + 1;
+        let tongue = if is_silent { tongue } else { (tongue + level) / 2 + blast };
         match height {
             _ if height + 4 < tongue => Color::White,
             _ if height + 2 < tongue => Color::Yellow,
@@ -220,9 +269,13 @@ fn forest(now: u32) -> Canvas {
     canvas
 }
 
-/// Rings growing from the centre, one colour after the other.
-fn party(now: u32) -> Canvas {
-    let step = now / 160;
+/// Rings growing from the centre, one colour after the other: one ring for each beat, and half
+/// a beat later another.
+fn party(beat: Beat, now: u32) -> Canvas {
+    let step = match beat.age {
+        Some(age) => beat.count.wrapping_mul(2).wrapping_add((age >= 200).into()),
+        None => now / 160,
+    };
     Canvas::from_fn(|x, y| RAINBOW[(step.wrapping_sub(from_middle(x).max(from_middle(y))) % 6) as usize])
 }
 
@@ -725,6 +778,8 @@ mod tests {
         lamp: Color::Magenta,
         levels: [0, 1, 2, 3, 4, 5, 6, 8, 9, 10],
         countdown: 7_000,
+        beat: Beat { count: u32::MAX, age: Some(0) },
+        progress: Some(Progress { seconds: 400_000, done: Some(20) }),
     };
 
     #[test]

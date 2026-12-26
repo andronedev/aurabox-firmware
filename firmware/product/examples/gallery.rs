@@ -4,7 +4,8 @@ use display::{Canvas, Color, SIZE};
 use product::clock::{Alarm, Time};
 use product::control::View;
 use product::menu::{Item, Menu, Values};
-use product::scenes::{self, FOLDS, Scenery, Track};
+use product::scenes::{self, Beat, FOLDS, Scenery, Track};
+use product::song::Progress;
 
 fn print(name: &str, ms: u32, canvas: &Canvas) {
     let rows: Vec<String> =
@@ -37,13 +38,25 @@ fn main() {
             lamp: Color::Magenta,
             levels,
             peaks,
+            beat: Beat { count: now / 500, age: Some(now % 500) },
+            progress: Some(Progress { seconds: 83 + now / 1_000, done: Some(8) }),
             countdown: 0,
         }
     };
-    let names = ["clock", "temperature", "lamp", "music", "forest", "party", "rainbow", "", "pulse", "fire", "rain"];
+    let names = ["clock", "temperature", "lamp", "music", "forest", "party", "rainbow", "", "pulse", "fire", "rain", "song"];
     for (view, name) in View::ALL.into_iter().zip(names) {
         for now in (0..4_000).step_by(40).filter(|_| !name.is_empty()) {
             print(name, 40, &scenes::view(view, &scenery(now), now));
+        }
+    }
+    #[cfg(not(feature = "calls"))]
+    {
+        let mut song = product::song::Song::new();
+        song.set_names(b"Porto", b"Worakls", 0);
+        song.set_position(Some(330_000), Some(200_000), true, 0);
+        for now in (0..8_000).step_by(80) {
+            let Some(picture) = song.names(false, now) else { break };
+            print("names", 80, &picture);
         }
     }
     let values = Values {

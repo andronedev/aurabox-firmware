@@ -99,7 +99,7 @@ mod tests {
         let settings = Settings {
             volume: 40,
             sound: 1,
-            view: View::Rain,
+            view: View::Song,
             brightness: 3,
             lamp: Color::Blue,
             alarm: Alarm { is_on: true, hour: 23, minute: 59, scene: 3 },

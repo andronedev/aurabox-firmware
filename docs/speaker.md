@@ -44,7 +44,19 @@ Settings and phones are kept in the flash, in two copies written in turn, and on
 
 ![The views](images/views.gif)
 
-Light goes from one to the next. Music, pulse and fire follow the sound. The sunrise comes with the alarm: the screen brightens, then the ring grows.
+Light goes from one to the next: clock, temperature, song, music, pulse, fire, rain, forest, rainbow, party, lamp. The sunrise comes with the alarm: the screen brightens, then the ring grows.
+
+| View | With music |
+|---|---|
+| song | minutes over seconds, and a column that fills as the song goes. The title in white, then the artist in cyan, go by at the start and every 30 s. A note that jumps on the beat when the phone tells nothing |
+| music | ten columns, one octave each, from the bass on the left |
+| pulse | a shape as large as the sound is loud, a white ring on each beat, new colours every four |
+| fire | flames as high as the notes under them, higher on the beat |
+| party | one step on each beat |
+
+A new title also goes by once over music and pulse. Time and names are what the phone gives: some applications give none. The names are **not in the build with calls**, which has no memory left for them; nor are letters outside of the font, such as Chinese ones.
+
+**How it listens.** Each octave is compared with its own last 8 seconds, so a loud song does not fill the screen and a quiet one still moves. The beat is found from what comes back at a regular pace, 75 to 187 per minute, after a few seconds; a faster song is counted at half. On eight songs a column was at the top in 3 to 20 % of the pictures, against 54 to 99 % before.
 
 ![Notices](images/notices.png)
 
@@ -124,7 +136,7 @@ The chip has 160 KB, and the program lives in it whole.
 | up to `0x826F00` | stack, on the boot ROM's |
 | `0x827000` | buffers of the serial port, the sound, the recorder |
 
-It is nearly full. The tests fail when less than 600 bytes of stack were never used; the lowest seen is 1300, and 724 with calls.
+It is nearly full. The tests fail when less than 600 bytes of stack were never used; the lowest seen is 660, and 1348 with calls.
 
 ## Tested in a simulated box
 
@@ -141,7 +153,7 @@ The emulator follows what these pages say of the chip. It proves the program, no
 
 ## On the real box
 
-From the RAM only, nothing written.
+From the RAM, nothing written, until the last line.
 
 | Run | Works | Does not |
 |---|---|---|
@@ -149,8 +161,9 @@ From the RAM only, nothing written.
 | 2026-12-25, third | phone paired without a code, AAC at 44.1 kHz, 95 s of music without a lost packet, buttons, standby, the phone back in 0.6 s and the box woken by the music. Clear sound, the voices well heard | flat, hollow, little bass: no equaliser yet. Processor busy 90 to 97 % of the time, 27 then 44 blocks missing (10 and 16 ms): it was left at [60 MHz](hardware.md). Three sounds and 120 MHz since |
 | 2026-12-25, fourth | the known phone back 0.3 s after the radio is ready, 3 min 50 s of AAC without a lost packet or a missing block, processor 54 % busy, the three sounds changed live, clock given back to USB boot | sound 3 liked best, but the box does not fill the room yet: see the sounds refused below. The first flash command after a cold start has still not been met again (`FlashTries` 1) |
 | 2026-12-25, last | about 10 min of loud music without the cable, on the battery, in another room (told by the listener) | the log is lost once the cable is pulled |
+| 2026-12-26, installed | the way back rehearsed, then the program written for good. It starts from the flash; menu, views and animations used and liked (told by the owner) | the views of the music were always full. Rewritten since, see [views](#views) |
 
-Not yet tried on the real box: the menu, the alarm and the clock, the settings kept in the flash, the 3.5 mm input, calls, starting from the flash.
+Not yet tried on the real box: the song, its names and the beat, the alarm, the sleep timer, the settings kept in the flash, the 3.5 mm input, calls.
 
 ## Try it without installing
 

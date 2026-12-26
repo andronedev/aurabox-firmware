@@ -130,6 +130,8 @@ impl Output {
     }
 
     /// Gives the converter what it has room for, a little at a time.
+    #[cfg_attr(feature = "calls", unsafe(link_section = ".low"))]
+    #[inline(never)]
     pub fn fill(&mut self, player: &mut Player) {
         const PIECE: usize = 128;
         const PIECES: usize = 4;

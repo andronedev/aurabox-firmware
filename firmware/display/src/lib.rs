@@ -4,6 +4,7 @@
 
 mod canvas;
 mod sm1640;
+pub mod text;
 
-pub use canvas::{Canvas, Color, SIZE};
+pub use canvas::{Canvas, Color, Packed, SIZE};
 pub use sm1640::{Brightness, CHIPS, Frame, GRIDS, Lines, Sm1640};

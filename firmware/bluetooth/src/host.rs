@@ -42,6 +42,12 @@ pub enum Event<'a> {
     Volume(u8),
     VolumeStep(i8),
     Playing(bool),
+    /// Another track, or the same from its start: time to ask for it.
+    TrackChanged,
+    /// Names in UTF-8, maybe cut; empty when the phone does not know.
+    Track { title: &'a [u8], artist: &'a [u8] },
+    /// In milliseconds.
+    Position { length: Option<u32>, position: Option<u32>, is_playing: bool },
     SerialOpened,
     SerialClosed,
     Serial(&'a [u8]),
@@ -333,6 +339,14 @@ impl Host {
     pub fn press(&mut self, link: LinkId, button: Button) {
         self.with(link, Service::Remote, |link, output| {
             link.remote.press(button, output);
+            true
+        });
+    }
+
+    /// The answers are `Event::Track` and `Event::Position`.
+    pub fn ask_track(&mut self, link: LinkId) {
+        self.with(link, Service::Remote, |link, output| {
+            link.remote.ask_track(output);
             true
         });
     }

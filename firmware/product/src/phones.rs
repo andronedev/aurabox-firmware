@@ -24,14 +24,12 @@ impl Phones {
     }
 
     pub fn save(&self) -> Saved {
-        self.known.map(|phone| {
-            let mut bytes = [0; SAVED];
-            if let Some(phone) = phone {
-                bytes[..6].copy_from_slice(&phone.address.0);
-                bytes[6..].copy_from_slice(&phone.key.0);
-            }
-            bytes
-        })
+        let mut saved = [[0; SAVED]; MOST];
+        for (bytes, phone) in saved.iter_mut().zip(self.known.iter().flatten()) {
+            bytes[..6].copy_from_slice(&phone.address.0);
+            bytes[6..].copy_from_slice(&phone.key.0);
+        }
+        saved
     }
 
     pub fn load(saved: &Saved) -> Self {

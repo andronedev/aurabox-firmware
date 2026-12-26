@@ -25,7 +25,6 @@ use board::time::{self, Stopwatch};
 use board::{clock, inputs, pins, power, sound};
 use display::{Brightness, Canvas, Color, Sm1640};
 use player::Player;
-use product::product::SILENCE;
 use product::clock::{Date, Time};
 use product::{Action, Power, Product};
 use sensors::celsius_tenths;
@@ -200,6 +199,7 @@ impl Screen {
     }
 
     /// A number for what went wrong.
+    #[cfg_attr(feature = "calls", unsafe(link_section = ".low"))]
     #[inline(never)]
     fn show_number(&mut self, number: usize) {
         let mut canvas = Canvas::from_fn(|_, _| Color::Black);
@@ -213,6 +213,7 @@ impl Screen {
     }
 
     /// Dots while the radio starts.
+    #[cfg_attr(feature = "calls", unsafe(link_section = ".low"))]
     #[inline(never)]
     fn show_start(&mut self) {
         self.show(Some((Canvas::from_fn(|x, y| if y == 4 && x % 3 == 1 { Color::Blue } else { Color::Black }), 7)));
@@ -221,8 +222,9 @@ impl Screen {
 
 #[inline(never)]
 fn draw(speaker: &mut Speaker, screen: &mut Screen) {
-    let levels = if speaker.heard.is_some() || speaker.input.is_open() { speaker.player.levels() } else { SILENCE };
-    screen.show(speaker.product.picture(&levels));
+    let has_music = speaker.heard.is_some() || speaker.input.is_open();
+    let loudness = has_music.then(|| speaker.player.loudness());
+    screen.show(speaker.product.picture(loudness.as_ref()));
 }
 
 fn is_due(now: u32, due: &mut u32, period: u32) -> bool {
@@ -284,6 +286,7 @@ fn note_start(radio: &Radio, seen: &radio::Start) {
 
 /// Writes the counters that have changed since `last`.
 #[inline(never)]
+#[cfg_attr(not(feature = "calls"), unsafe(link_section = ".low"))]
 fn write_counters(speaker: &Speaker, output: &Output, radio: &Radio, idle: u32, last: &mut [u32; 12]) {
     let counters = speaker.player.counters();
     let (_, blocks) = output.counters();
@@ -341,8 +344,9 @@ fn act(host: &mut Host, speaker: &mut Speaker, keeper: &mut Keeper) -> bool {
         }
         Action::Disconnect(link) => host.disconnect(link),
         Action::Press(link, button) => host.press(link, button),
+        Action::AskTrack(link) => host.ask_track(link),
         Action::TellVolume(link, volume) => host.set_volume(link, volume),
-        Action::SendSerial(link, message) => _ = host.send_serial(link, message.as_bytes()),
+        Action::SendSerial(link, message) => _ = host.send_serial(link, message.framed().as_bytes()),
         Action::SendHome(link, message) => _ = host.send_home(link, message.as_bytes()),
         Action::Tune(place, values) => speaker.player.tune(place, values),
         #[cfg(feature = "calls")]
@@ -492,6 +496,49 @@ struct Context {
 const PAINT: u32 = 0x5AC3_A53C;
 
 // Clears the memory that has to start at zero, paints the rest up to the stack, then goes on.
+// Those of the compiler take a kilobyte and a half. A copy goes forward, by eight words when both
+// ends are aligned; only a move whose end begins inside of its source goes backward.
+global_asm!(
+    ".arm",
+    ".global memmove, __aeabi_memmove, __aeabi_memmove4, __aeabi_memmove8",
+    ".global memcpy, __aeabi_memcpy, __aeabi_memcpy4, __aeabi_memcpy8",
+    ".irp name, memmove, __aeabi_memmove, __aeabi_memmove4, __aeabi_memmove8",
+    ".type \\name, %function",
+    "\\name:",
+    ".endr",
+    "sub r3, r0, r1",
+    "cmp r3, r2",
+    "bhs memcpy",
+    "1: subs r2, r2, #1",
+    "ldrbhs r3, [r1, r2]",
+    "strbhs r3, [r0, r2]",
+    "bhi 1b",
+    "bx lr",
+    ".irp name, memcpy, __aeabi_memcpy, __aeabi_memcpy4, __aeabi_memcpy8",
+    ".type \\name, %function",
+    "\\name:",
+    ".endr",
+    "push {{r0, r4-r10, lr}}",
+    "orr r3, r0, r1",
+    "tst r3, #3",
+    "bne 3f",
+    "1: subs r2, r2, #32",
+    "ldmiahs r1!, {{r3-r10}}",
+    "stmiahs r0!, {{r3-r10}}",
+    "bhs 1b",
+    "add r2, r2, #32",
+    "2: subs r2, r2, #4",
+    "ldrhs r3, [r1], #4",
+    "strhs r3, [r0], #4",
+    "bhs 2b",
+    "add r2, r2, #4",
+    "3: subs r2, r2, #1",
+    "ldrbhs r3, [r1], #1",
+    "strbhs r3, [r0], #1",
+    "bhi 3b",
+    "pop {{r0, r4-r10, pc}}",
+);
+
 global_asm!(
     ".section .text.entry, \"ax\"",
     ".arm",

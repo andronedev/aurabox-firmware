@@ -180,6 +180,8 @@ pub(crate) fn receive() {
 struct Chunk(UnsafeCell<[u32; BUFFER / 4]>);
 // SAFETY: only used by `send`, which only the tick calls.
 unsafe impl Sync for Chunk {}
+/// Written before it is read.
+#[cfg_attr(target_arch = "arm", unsafe(link_section = ".page"))]
 static CHUNK: Chunk = Chunk(UnsafeCell::new([0; BUFFER / 4]));
 
 pub(crate) fn tick() {

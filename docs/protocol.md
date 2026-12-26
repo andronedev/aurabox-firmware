@@ -73,7 +73,7 @@ A command is `code | data`. The answer is `04 | code | 55 | values`, or `04 | co
 
 | Code | Does | Data | Values of the answer | Original |
 |---|---|---|---|---|
-| `45` | shows a view | 0 clock, 1 temperature, 2 lamp, 3 music, 4 forest, 5 party, 6 rainbow, 7 countdown; ours: 8 pulse, 9 fire, 10 rain | | 0 to 7 |
+| `45` | shows a view | 0 clock, 1 temperature, 2 lamp, 3 music, 4 forest, 5 party, 6 rainbow, 7 countdown; ours: 8 pulse, 9 fire, 10 rain, 11 song | | 0 to 7 |
 | `46` | reads the view | | the same numbers, `0A` during an animation | yes |
 | `32` | brightness | 0 off to `FF`; 8 real steps, full from `D2` | | yes |
 | `47` | colour of the lamp, and shows it | 1 to 7 | | yes |

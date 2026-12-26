@@ -51,6 +51,20 @@ const DIGITS: [[u8; 5]; 10] = [
     [0b111, 0b101, 0b111, 0b001, 0b111],
 ];
 
+/// A canvas in half its size, for those that are kept: two pixels in a byte, the first in the
+/// low half, row by row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Packed(pub [u8; SIZE * SIZE / 2]);
+
+impl Packed {
+    pub fn unpacked(&self) -> Canvas {
+        Canvas::from_fn(|x, y| {
+            let i = y * SIZE + x;
+            Color::from_bits(self.0[i / 2] >> (4 * (i % 2)) & 7).unwrap_or(Color::Black)
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Canvas([[Color; SIZE]; SIZE]);
 
