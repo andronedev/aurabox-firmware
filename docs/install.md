@@ -19,6 +19,13 @@ python3 -m venv .venv && .venv/bin/pip install pyusb
 firmware/build.sh --no-tests
 ```
 
+With Rust 1.99.0, a fresh copy gives these files, byte for byte (`shasum -a 256 firmware/target/speaker*.bin`):
+
+| File | SHA-256 |
+|---|---|
+| `speaker.bin` | `ee42ca33810576dc963d1e7fde1c716a71a505cf9f117411faef6d469074d1c0` |
+| `speaker-calls.bin` | `fcf02812f4e550fa3546854e11e44dba2717f139b70b7b456f10c90b14c8b32c` |
+
 ## USB boot
 
 1. Box switched off, plugged into the computer.
