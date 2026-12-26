@@ -63,7 +63,10 @@ Look for `AuraBox` on the phone, no code.
 
 ## The sound
 
-![Level of each note, original and ours](docs/images/sound.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sound-dark.svg">
+  <img alt="Level of each note, original and ours" src="docs/images/sound.svg">
+</picture>
 
 From 110 Hz to 8 kHz, ours stays 0.8 dB from the goal on average, the original 2.3. One box, on a desk, with a laptop's microphone. **Ours was measured; the original's curve is computed** from the box without correction and the equaliser read in its firmware. [Method and numbers](docs/acoustics.md).
 

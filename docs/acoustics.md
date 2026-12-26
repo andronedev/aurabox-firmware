@@ -1,6 +1,9 @@
 # What the box sounds like
 
-![Our normal sound and the original](images/sound.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/sound-dark.svg">
+  <img alt="Our normal sound and the original" src="images/sound.svg">
+</picture>
 
 Ours: measured, three passes averaged. Original: the box measured without correction, plus what the original's equaliser does at steps 8 to 11 of its volume (computed). Drawn by `tools/measure/plot.py`.
 

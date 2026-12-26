@@ -17,6 +17,7 @@ ORIGINAL = [("high_pass", 80, 0, 1.2), ("low_shelf", 250, 2.4, 4.0), ("low_shelf
 SMOOTH = 0.33
 SURFACE, INK, SOFT, GRID = "#ffffff", "#191919", "#666666", "#e6e6e6"
 ORIGINAL_COLOR, OURS_COLOR = "#f47230", "#257de0"
+DARK = {SURFACE: "#111217", INK: "#f4f5f7", SOFT: "#9aa0aa", GRID: "#2b2d35", OURS_COLOR: "#4c9bf5"}
 WIDTH, HEIGHT, LEFT, RIGHT, TOP, BOTTOM = 860, 430, 58, 24, 92, 46
 LOW, HIGH, FLOOR, CEILING = 63, 14_000, -30, 10
 
@@ -75,7 +76,11 @@ def main():
         level = float(np.interp(np.log(hertz), np.log(f), levels))
         out.append(f'<circle cx="{x(hertz):.1f}" cy="{y(level):.1f}" r="4.5" fill="{color}" stroke="{SURFACE}" stroke-width="2"/>'
                    + text(x(hertz) + right, y(level) + down, f"{level:.0f} dB at 10 kHz", color=INK, anchor=anchor))
-    OUT.write_text("\n".join([*out, "</svg>"]) + "\n")
+    drawn = "\n".join([*out, "</svg>"]) + "\n"
+    OUT.write_text(drawn)
+    for light, dark in DARK.items():
+        drawn = drawn.replace(light, dark)
+    OUT.with_name("sound-dark.svg").write_text(drawn)
 
 
 main()
