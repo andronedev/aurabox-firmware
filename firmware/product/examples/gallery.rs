@@ -74,6 +74,13 @@ fn main() {
     print("volume", 1_000, &scenes::volume(80));
     print("battery", 1_000, &scenes::battery(4, true));
     print("bass-boost", 1_000, &scenes::sound(1));
+    #[cfg(feature = "calls")]
+    {
+        use bluetooth::calls::Call;
+        print("call-in", 1_000, &scenes::call(Call::Incoming, 0, false));
+        print("in-call", 1_000, &scenes::call(Call::Active, 0, true));
+        print("call-muted", 1_000, &scenes::call(Call::Active, 0, false));
+    }
     print("pairing", 1_000, &scenes::pairing(0));
     print("paired", 1_000, &scenes::paired());
     for (name, track) in

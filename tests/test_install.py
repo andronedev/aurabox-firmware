@@ -145,6 +145,10 @@ def only_ours(box):
 
 def main():
     original = make_original()
+    if any((ROOT / "dumps").glob("flash-*-a.bin")): install.check_version(original)
+    try: install.check_version(original[:0x20000] + b"other" + original[0x20005:])
+    except RuntimeError as e: assert "another version" in str(e)
+    else: raise AssertionError("another version was accepted")
     wanted = image.installed(original)
     assert [a for a in install.differences(wanted, original) if not install.is_ours(a)] == []
 

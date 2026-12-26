@@ -14,11 +14,12 @@ CASE, LABEL = "#0b0c0e", "#9aa0aa"
 VIEWS = ["clock", "music", "pulse", "fire", "rain", "temperature", "forest", "rainbow", "party", "sunrise"]
 MENU = ["brightness", "sound", "lamp", "sleep", "alarm", "clock", "unit"]
 OTHERS = ["volume", "battery", "bass-boost", "pairing", "paired", "play", "pause", "next"]
+CALLS = ["call-in", "in-call", "call-muted"]
 
 
 def screens():
     """{name: [picture]}"""
-    done = subprocess.run(["cargo", "run", "-q", "-p", "product", "--example", "gallery"], cwd=ROOT / "firmware",
+    done = subprocess.run(["cargo", "run", "-q", "-p", "product", "--example", "gallery", "--features", "calls"], cwd=ROOT / "firmware",
                           capture_output=True, text=True, check=True)
     found = {}
     for line in done.stdout.splitlines():
@@ -66,6 +67,7 @@ def main():
     cells += [("", found[f"set-{name}-{field}"][0]) for name, field in settings.items()]
     sheet(cells, 7, 8).save(OUT / "menu.png")
     sheet([(name, found[name][0]) for name in OTHERS], 8, 8).save(OUT / "notices.png")
+    sheet([(name.replace("call-in", "ringing"), found[name][0]) for name in CALLS], 3, 8).save(OUT / "calls.png")
     if "--all" in sys.argv:  # to look at each of them
         cells = [(name, pictures[len(pictures) // 3]) for name, pictures in found.items()]
         sheet(cells, 8, 8).save(OUT / "all.png")

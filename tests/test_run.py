@@ -80,7 +80,7 @@ for expected in (bytes(192), b"AUR1" + bytes(range(188))):
     run_ram.read_speaker(box)
     assert fake.phones == expected and fake.memory(run_ram.SPEAKER, len(program)) == program
     assert run_ram.PHONES.stat().st_mode & 0o777 == 0o600
-try: box.load(0x826000, bytes(64))
+try: box.load(0x826400, bytes(64))
 except RuntimeError: pass
 else: raise SystemExit("wrote over the ROM's stack")
 print("all tests passed")

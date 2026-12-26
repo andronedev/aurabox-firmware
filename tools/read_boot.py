@@ -55,14 +55,19 @@ def copy(box, out):
 
 
 def connect():
-    be = lb.get_backend(find_library=lambda _: "/opt/homebrew/lib/libusb-1.0.dylib")
-    dev = usb.core.find(idVendor=VID, idProduct=PID, backend=be)
+    # Homebrew's, where macOS does not look, on both kinds of Mac. Elsewhere the system knows.
+    found = [path for path in ("/opt/homebrew/lib/libusb-1.0.dylib", "/usr/local/lib/libusb-1.0.dylib") if os.path.exists(path)]
+    backend = lb.get_backend(find_library=lambda _: found[0]) if found else lb.get_backend()
+    if backend is None:
+        sys.exit("libusb is missing: brew install libusb, or apt install libusb-1.0-0")
+    dev = usb.core.find(idVendor=VID, idProduct=PID, backend=backend)
     if dev is None:
         sys.exit("Aurabox not found in USB boot mode")
     try:
-        dev.detach_kernel_driver(0)
+        if sys.platform == "darwin" or dev.is_kernel_driver_active(0):
+            dev.detach_kernel_driver(0)
     except usb.core.USBError as e:
-        sys.exit(f"macOS keeps the device: {e}")
+        sys.exit(f"the system keeps the device, run this as administrator: {e}")
     time.sleep(1)
     usb.util.claim_interface(dev, 0)
     return dev
@@ -74,6 +79,7 @@ def give_to_user(path):
 
 
 def main():
+    OUT.mkdir(mode=0o700, exist_ok=True)
     dev = connect()
     try:
         copy(Box(dev, 0x03, 0x82), OUT)

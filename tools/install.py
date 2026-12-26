@@ -33,6 +33,11 @@ SCRATCH = image.END - 2 * image.BLOCK
 WAY_BACK = "USB boot still works: run this command again, or `install.py restore`."
 
 
+# The boot code and the application of the only version known: ours starts from inside of it, and
+# takes from it the patch of the radio.
+KNOWN = "17057c00f473cc5cee829486c1521e78be28ab5f0cc2685f525476d6eede1162"
+
+
 class Writer(Loader):
     room = CODE, ENOUGH
 
@@ -47,6 +52,13 @@ def backup():
     if len(data) != image.SIZE or data != second.read_bytes() or data[0x20:0x28] != b"SUPERNNC":
         raise RuntimeError(f"{first.name} is not a verified backup")
     return data
+
+
+def check_version(original):
+    parts = original[:0x871C] + original[0x10200:0x10200 + 0xC679C]
+    if (found := hashlib.sha256(parts).hexdigest()) != KNOWN:
+        raise RuntimeError(f"this box has another version of the original firmware than the one studied ({found[:16]}). "
+                           "Our firmware could not start on it")
 
 
 def write_block(box, address, data):
@@ -187,6 +199,8 @@ def main():
         sys.exit(__doc__)
     try:
         original = backup()
+        if name != "check":
+            check_version(original)
         image.installed(original, bool(options))
     except (RuntimeError, OSError) as e:
         sys.exit(f"stopped, nothing was written: {e}")
