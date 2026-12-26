@@ -5,7 +5,7 @@
 **A new life for the Divoom Aurabox, the Bluetooth speaker with a screen of 10 by 10 lights.**
 
 [![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/andronedev)
-[![Version 1, beta](https://img.shields.io/badge/version-1.0.0--beta-orange)](https://github.com/andronedev/aurabox-firmware/releases)
+[![Version 1.1, beta](https://img.shields.io/badge/version-1.1.0--beta-orange)](https://github.com/andronedev/aurabox-firmware/releases)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
 ![The box going through its views: music, pulse, fire, song, party, clock, menu, alarm](docs/images/hero.gif)
