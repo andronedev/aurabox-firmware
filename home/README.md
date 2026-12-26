@@ -60,7 +60,7 @@ StateDirectory=aurabox
 WorkingDirectory=/opt/aurabox
 Environment=AURABOX=AA:BB:CC:DD:EE:FF
 Environment=SENDSPIN_URL=ws://music-assistant.local:8927/sendspin
-ExecStart=/opt/aurabox/.venv/bin/python -m nqnt_aurabox
+ExecStart=/opt/aurabox/.venv/bin/python -m aurabox
 Restart=always
 
 [Install]
@@ -92,4 +92,4 @@ Then once, in Music Assistant, settings of the player "Aurabox": paste the pairi
 
 ## For other programs
 
-`nqnt_aurabox/protocol.py` (bytes) and `link.py` (Bluetooth) work without the rest, for example for a script of Home Assistant. All commands: [protocol](../docs/protocol.md). Test: `.venv/bin/python tests/test_home.py`, from the root of the repository.
+`aurabox/protocol.py` (bytes) and `link.py` (Bluetooth) work without the rest, for example for a script of Home Assistant. All commands: [protocol](../docs/protocol.md). Test: `.venv/bin/python tests/test_home.py`, from the root of the repository.

@@ -13,10 +13,10 @@ from aiosendspin.noise.trust_store import InMemoryClientPairingStore, InMemorySe
 from aiosendspin.server.audio import AudioFormat
 from aiosendspin.server.server import SendspinServer
 
-from nqnt_aurabox import protocol
-from nqnt_aurabox.bridge import RATE, Bridge
-from nqnt_aurabox.lights import HUES, Lights
-from nqnt_aurabox.link import Box
+from aurabox import protocol
+from aurabox.bridge import RATE, Bridge
+from aurabox.lights import HUES, Lights
+from aurabox.link import Box
 
 PORT, SOUND_MS, LIGHT_MS = int(sys.argv[1]) if len(sys.argv) > 1 else 18927, 280, 30
 

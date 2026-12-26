@@ -30,7 +30,7 @@ box.send(bytes([0xE1]))                              # the state
 print(box.recv(1017).hex(" "))                       # 04 e1 55 01 01 47 ...
 ```
 
-The sound goes beside it: the box is an ordinary A2DP sink for BlueZ, PipeWire or bluealsa. [`home/nqnt_aurabox/protocol.py`](../home/nqnt_aurabox/protocol.py) builds and reads all of this in Python.
+The sound goes beside it: the box is an ordinary A2DP sink for BlueZ, PipeWire or bluealsa. [`home/aurabox/protocol.py`](../home/aurabox/protocol.py) builds and reads all of this in Python.
 
 ## Commands and answers
 

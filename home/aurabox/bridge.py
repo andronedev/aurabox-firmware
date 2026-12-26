@@ -29,7 +29,7 @@ from . import protocol
 from .lights import BARS, Lights
 from .link import Box
 
-log = logging.getLogger("nqnt_aurabox")
+log = logging.getLogger("aurabox")
 
 NAME = "Aurabox"
 RATE = 44_100

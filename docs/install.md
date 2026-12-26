@@ -1,6 +1,6 @@
 # Install, update, go back
 
-> **Done on one real box**, on 2026-12-26: rehearsal, install, then an update. A cable pulled in the middle has only been tested against a simulated box.
+> **Beta. Done on one real box**, on 2026-12-26: rehearsal, install, then an update. A cable pulled in the middle has only been tested against a simulated box.
 
 Everything goes through the USB port, box closed. Nothing is written before the original is saved.
 
@@ -12,10 +12,17 @@ Everything goes through the USB port, box closed. Nothing is written before the 
 | Cable | micro USB **with data**: many only charge |
 | Computer | macOS or Linux, administrator rights for the USB port |
 | Software | Python 3.12 or later, libusb (`brew install libusb` or `apt install libusb-1.0-0`) |
-| To build | Rust with `rustup component add rust-src`, LLVM (`brew install llvm`, or your system's with `clang` and `llvm-objcopy`) |
+| To build, not needed with a release | Rust with `rustup component add rust-src`, LLVM (`brew install llvm`, or your system's with `clang` and `llvm-objcopy`) |
+
+Take the zip of the [last release](https://github.com/andronedev/aurabox-firmware/releases): the tools and the firmware, already built. Open a terminal in its folder:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install pyusb
+```
+
+To build it yourself, from a copy of the repository, then:
+
+```bash
 firmware/build.sh --no-tests
 ```
 

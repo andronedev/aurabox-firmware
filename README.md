@@ -2,9 +2,11 @@
 
 The Aurabox is a Bluetooth speaker with a screen of 10 by 10 lights, sold in 2015. This firmware, in Rust, replaces the one it came with: better sound, a menu, new scenes, a standby it wakes from by itself, and an open protocol. It works alone; nothing goes through an account or an application.
 
+An independent project, with no link to Divoom. Aurabox is the name of their product.
+
 ![The views](docs/images/views.gif)
 
-> **State.** Phones, sound, screen, buttons and standby have been used on a real box, and the firmware is **installed for good on one** since 2026-12-26. The rest passes its tests in a simulated box. The [table below](#what-is-proven) says which is which.
+> **Version 1, beta.** It works every day on one box, its author's. Expect bugs, save the original first, and [tell what you find](https://github.com/andronedev/aurabox-firmware/issues). Phones, sound, screen, buttons and standby have been used on a real box, and the firmware is **installed for good on one** since 2026-12-26. The rest passes its tests in a simulated box. The [table below](#what-is-proven) says which is which.
 
 ## Before and after
 
@@ -56,7 +58,7 @@ First start: look for `AuraBox` on the phone, no code. [Everything else](docs/sp
 
 Over USB, box closed. The original is saved first, and can be put back. Only one version of the original firmware is known; the tool refuses another before writing.
 
-**[Installation guide](docs/install.md)**. To try it without writing anything: [run it from the memory](docs/speaker.md#try-it-without-installing).
+**[Installation guide](docs/install.md)**, with the [ready-made files](https://github.com/andronedev/aurabox-firmware/releases) or your own build. To try it without writing anything: [run it from the memory](docs/speaker.md#try-it-without-installing).
 
 | Build | Microphone |
 |---|---|
@@ -120,4 +122,4 @@ The second needs Rust with `rust-src` and LLVM, the third ffmpeg.
 
 - Made without Divoom, for boxes one owns. It is at your own risk.
 - No copy of the original firmware is here, nor of Realtek's radio patch: yours are read from your own box, and stay on your computer.
-- No licence has been chosen yet.
+- [MIT licence](LICENSE).
