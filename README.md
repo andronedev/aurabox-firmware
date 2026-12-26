@@ -1,16 +1,71 @@
-# A new firmware for the Divoom Aurabox
+<div align="center">
+
+# Aurabox firmware
+
+**A new life for the Divoom Aurabox, the Bluetooth speaker with a screen of 10 by 10 lights.**
 
 [![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/andronedev)
 [![Version 1, beta](https://img.shields.io/badge/version-1.0.0--beta-orange)](https://github.com/andronedev/aurabox-firmware/releases)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
 
-The Aurabox is a Bluetooth speaker with a screen of 10 by 10 lights, sold in 2015. This firmware, in Rust, replaces the one it came with: better sound, a menu, new scenes, a standby it wakes from by itself, and an open protocol. It works alone; nothing goes through an account or an application.
+![The box going through its views: music, pulse, fire, song, party, clock, menu, alarm](docs/images/hero.gif)
 
-An independent project, with no link to Divoom. Aurabox is the name of their product.
+*Drawn by the firmware's own code, listening to a small tune.*
 
-![The views](docs/images/views.gif)
+**[Install](docs/install.md)** · **[Use](docs/speaker.md)** · **[Protocol](docs/protocol.md)** · **[Download](https://github.com/andronedev/aurabox-firmware/releases)**
 
-> **Version 1, beta.** It works every day on one box, its author's. Expect bugs, save the original first, and [tell what you find](https://github.com/andronedev/aurabox-firmware/issues). Phones, sound, screen, buttons and standby have been used on a real box, and the firmware is **installed for good on one** since 2026-12-26. The rest passes its tests in a simulated box. The [table below](#what-is-proven) says which is which.
+</div>
+
+The Aurabox came out in 2015. This firmware, written in Rust from scratch, replaces the one it was sold with. The box works alone: no account, no application.
+
+| | |
+|---|---|
+| **Better sound** | AAC, a tone corrected from measurements, a bass boost on two buttons |
+| **It follows the music** | ten octaves, the beat, the title and the time of the song |
+| **All on the box** | brightness, lamp, alarm, sleep timer and clock in a menu |
+| **Always ready** | wakes by itself for a phone, a cable, the alarm or a command |
+| **Private** | the default build does not contain the code that opens the microphone |
+| **Open** | a documented protocol, and a [player for Music Assistant](home/README.md) |
+
+> [!WARNING]
+> **Version 1 is a beta.** It is installed on one real box, its author's. Save the original firmware first: the guide starts with that, and it can be put back. [What has been tried, and where](docs/tests.md).
+
+## Install
+
+Over USB, box closed, from macOS or Linux.
+
+1. **Save** the original firmware, on your computer.
+2. **Rehearse**: the tool proves on your box that the way back works.
+3. **Install**, and switch the box on.
+
+**[Follow the guide](docs/install.md)** with the [ready-made files](https://github.com/andronedev/aurabox-firmware/releases) or your own build. To try it without writing anything, [run it from the memory](docs/speaker.md#try-it-without-installing). Only one version of the original firmware is known; the tool refuses any other before writing.
+
+| Build | Microphone |
+|---|---|
+| `speaker.bin`, by default | cannot be opened |
+| `speaker-calls.bin` | open during a phone call only. [How](docs/calls.md) |
+
+## Use
+
+Look for `AuraBox` on the phone, no code.
+
+| Button, from the left | Short | Long |
+|---|---|---|
+| power | battery | standby |
+| play | play, pause | pair a phone |
+| minus, plus | volume | previous, next |
+| light | next view | menu |
+| light and plus | bass boost | |
+
+![The menu: brightness, sound, lamp, sleep, alarm, clock, unit](docs/images/menu.png)
+
+[Everything the box does](docs/speaker.md).
+
+## The sound
+
+![Level of each note, original and ours](docs/images/sound.svg)
+
+From 110 Hz to 8 kHz, ours stays 0.8 dB from the goal on average, the original 2.3. One box, on a desk, with a laptop's microphone. **Ours was measured; the original's curve is computed** from the box without correction and the equaliser read in its firmware. [Method and numbers](docs/acoustics.md).
 
 ## Before and after
 
@@ -18,14 +73,11 @@ An independent project, with no link to Divoom. Aurabox is the name of their pro
 |---|---|---|
 | Sound from phones | SBC | **AAC** and SBC |
 | Tone | one equaliser, highs lost above 6 kHz | corrected from measurements, **bass boost** on two buttons |
-| Lost packets | not studied | hidden, no click |
 | 3.5 mm input | yes | yes, plays when plugged in, and leaves its place to a phone that starts |
-| Phones | not studied | 8 remembered, 2 connected, the last ones called when it wakes |
 | Volume | the application's command does nothing | one volume, shared with the phone |
 | Standby | none, off is off | wakes for a phone, a cable, the alarm, a button or a command |
 | Views | 8 | the same, and **song, pulse, fire and rain** |
 | Title, artist and time of the song | not studied | **yes**, when the phone gives them |
-| Views that follow the music | not studied | each octave on its own, and the **beat** |
 | Settings without an application | not studied | all in a **menu** on the box |
 | Alarm | once, 60 s | every day, sunrise, growing ring, snooze |
 | Sleep timer | stops at once | fades out |
@@ -37,66 +89,6 @@ An independent project, with no link to Divoom. Aurabox is the name of their pro
 | Update | Bluetooth | USB |
 
 [All of what the original does](docs/original.md).
-
-## The sound
-
-![Level of each note, original and ours](docs/images/sound.svg)
-
-From 110 Hz to 8 kHz, ours stays 0.8 dB from the goal on average, 3.1 at worst; the original 2.3 and 7.8. One box, one place on a desk, a laptop's microphone. **Ours was measured; the original's curve is computed**, from the box without correction and the equaliser read in its firmware. [Method and numbers](docs/acoustics.md).
-
-## Use
-
-![The menu](docs/images/menu.png)
-
-| Button, from the left | Short | Long |
-|---|---|---|
-| power | battery | standby |
-| play | play, pause | pair a phone |
-| minus, plus | volume | previous, next |
-| light | next view | menu |
-| light and plus | bass boost | |
-
-First start: look for `AuraBox` on the phone, no code. [Everything else](docs/speaker.md).
-
-## Install
-
-Over USB, box closed. The original is saved first, and can be put back. Only one version of the original firmware is known; the tool refuses another before writing.
-
-**[Installation guide](docs/install.md)**, with the [ready-made files](https://github.com/andronedev/aurabox-firmware/releases) or your own build. To try it without writing anything: [run it from the memory](docs/speaker.md#try-it-without-installing).
-
-| Build | Microphone |
-|---|---|
-| `speaker.bin`, by default | cannot be opened |
-| `speaker-calls.bin` | open during a phone call only. [How](docs/calls.md) |
-
-## What is proven
-
-| | Simulated box | Real box |
-|---|---|---|
-| Phones, AAC, buttons, bass boost, standby | yes | **yes**: 3 min 50 s without a lost packet, processor 54 % busy, phone back in 0.3 s |
-| SBC, two phones | yes | no |
-| Normal sound of today | yes | **yes**, measured and chosen by ear. Bass boost of today: not heard |
-| Menu, views | yes | **yes** |
-| Song, title and beat | yes, and on eight real songs | no |
-| Alarm, sleep timer, 3.5 mm input | yes | no |
-| Calls | yes | no. It is not known yet if the radio gives the voice |
-| Backup of the original | yes | **yes**, two identical reads |
-| Install, update | yes | **yes**, once each |
-| Restore | yes | rehearsed: the way back was tried before installing |
-| Cable pulled in the middle | yes | no |
-| [Player for Music Assistant](home/README.md) | yes, with a real Sendspin server | no |
-
-The simulated box runs the real program on an emulated chip, with a simulated phone on the other side:
-
-| Test | Result |
-|---|---|
-| Whole-program scenarios | 25 of 25, and 27 of 27 with calls |
-| Pure note, AAC or SBC, 44.1 and 48 kHz | everything else 57 to 60 dB below |
-| Through the 3.5 mm input | 55 dB below |
-| Processor, music | 71 to 80 %, counted high on purpose |
-| Processor, standby | 0.7 % |
-| Crash, hang, silent radio, silent flash | the box recovers each time |
-| Microphone | every register write checked, no bit moved outside of a call |
 
 ## For developers
 
@@ -112,7 +104,7 @@ firmware/build.sh
 .venv/bin/python tests/speaker.py
 ```
 
-The second needs Rust with `rust-src` and LLVM, the third ffmpeg.
+The second needs Rust with `rust-src` and LLVM, the third ffmpeg. The last one runs the real program in an emulated chip, with a simulated phone: [tests](docs/tests.md).
 
 | Page | |
 |---|---|
@@ -124,6 +116,7 @@ The second needs Rust with `rust-src` and LLVM, the third ffmpeg.
 
 ## Notes
 
-- Made without Divoom, for boxes one owns. It is at your own risk.
+- An independent project, with no link to Divoom. Aurabox is the name of their product. For boxes one owns, at your own risk.
 - No copy of the original firmware is here, nor of Realtek's radio patch: yours are read from your own box, and stay on your computer.
+- Found a bug? [Tell me](https://github.com/andronedev/aurabox-firmware/issues). Does it give your box a second life? [Sponsor](https://github.com/sponsors/andronedev).
 - [MIT licence](LICENSE).
