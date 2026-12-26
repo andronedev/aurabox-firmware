@@ -1,6 +1,6 @@
 # Install, update, go back
 
-> **Done on one real box**, on 2026-12-26: rehearsal, then install. Update, and a cable pulled in the middle, have only been tested against a simulated box.
+> **Done on one real box**, on 2026-12-26: rehearsal, install, then an update. A cable pulled in the middle has only been tested against a simulated box.
 
 Everything goes through the USB port, box closed. Nothing is written before the original is saved.
 

@@ -75,9 +75,9 @@ Over USB, box closed. The original is saved first, and can be put back. Only one
 | Alarm, sleep timer, 3.5 mm input | yes | no |
 | Calls | yes | no. It is not known yet if the radio gives the voice |
 | Backup of the original | yes | **yes**, two identical reads |
-| Install | yes | **yes**, once |
+| Install, update | yes | **yes**, once each |
 | Restore | yes | rehearsed: the way back was tried before installing |
-| Update, cable pulled in the middle | yes | no |
+| Cable pulled in the middle | yes | no |
 | [Player for Music Assistant](home/README.md) | yes, with a real Sendspin server | no |
 
 The simulated box runs the real program on an emulated chip, with a simulated phone on the other side:
