@@ -1,5 +1,9 @@
 # A new firmware for the Divoom Aurabox
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/andronedev)
+[![Version 1, beta](https://img.shields.io/badge/version-1.0.0--beta-orange)](https://github.com/andronedev/aurabox-firmware/releases)
+[![MIT licence](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
+
 The Aurabox is a Bluetooth speaker with a screen of 10 by 10 lights, sold in 2015. This firmware, in Rust, replaces the one it came with: better sound, a menu, new scenes, a standby it wakes from by itself, and an open protocol. It works alone; nothing goes through an account or an application.
 
 An independent project, with no link to Divoom. Aurabox is the name of their product.
