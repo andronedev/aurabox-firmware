@@ -1,6 +1,6 @@
 """Measures the box with the Mac's microphone, and tunes its third sound while it plays.
 
-    /opt/homebrew/bin/python3 tools/measure/measure.py start       connects the Mac to the box
+    python3 tools/measure/measure.py start       connects the Mac to the box
     ... measure.py state | send <hex>                              talks to the box
     ... measure.py sound normal|boost|bare|tuned [filters.json]    what the box does to the music
     ... measure.py sweep <name> [--volume 8] [--level 0.25] [--times 2]
@@ -12,7 +12,7 @@
 
 Needs numpy and sox. The recordings are deleted at once: only the answers of the box to
 the sweeps are kept, in dumps/measure. The microphone of the box is never used."""
-import argparse, json, pathlib, socket, struct, subprocess, sys, tempfile, time
+import argparse, json, os, pathlib, socket, struct, subprocess, sys, tempfile, time
 
 import numpy as np
 
@@ -22,7 +22,8 @@ HERE = pathlib.Path(__file__).parent
 KEPT = HERE.parent.parent / "dumps/measure"
 SOCKET = pathlib.Path(tempfile.gettempdir()) / "aurabox-link.sock"
 APPLICATION = HERE / "target/AuraboxLink.app"
-MICROPHONE = "Micro MacBook Pro"
+#: As the Mac names it, in its own language.
+MICROPHONE = os.environ.get("MICROPHONE", "MacBook Pro Microphone")
 FREQUENCIES = np.geomspace(35, 16_000, 213)
 SHOWN = [40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500]
 SOUND, TUNE, VOLUME, STATE = 0xE6, 0xE7, 0x08, 0xE1

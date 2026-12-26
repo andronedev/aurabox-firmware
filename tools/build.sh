@@ -1,9 +1,8 @@
 #!/bin/sh
-# Rebuild flash_reader.bin and flash_writer.bin (Homebrew LLVM).
+# Rebuild flash_reader.bin and flash_writer.bin.
 set -e
 cd "$(dirname "$0")"
-llvm="$(brew --prefix llvm@14 2>/dev/null)/bin"
-[ -x "$llvm/clang" ] || llvm="$(brew --prefix llvm)/bin"
+. ../firmware/llvm.sh
 obj="$(mktemp)"
 elf="$(mktemp)"
 trap 'rm -f "$obj" "$elf"' EXIT

@@ -4,8 +4,7 @@ set -e
 cd "$(dirname "$0")"
 out=../target/start
 mkdir -p "$out"
-llvm="$(brew --prefix llvm@14 2>/dev/null)/bin"
-[ -x "$llvm/clang" ] || llvm="$(brew --prefix llvm)/bin"
+. ../llvm.sh
 arm="--target=armv5te-none-eabi -mcpu=arm926ej-s"
 "$llvm/clang" $arm -c hook.s -o "$out/hook.o"
 "$llvm/clang" $arm -c load.s -o "$out/load.o"

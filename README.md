@@ -1,53 +1,117 @@
-# NQNT Aurabox
+# A new firmware for the Divoom Aurabox
 
-Custom firmware and notes for the Divoom Aurabox, a 10x10 LED Bluetooth speaker built on an Anyka AK1052. Goal: a speaker and display of the NQNT home, better than when it was sold, with its microphone never active.
+The Aurabox is a Bluetooth speaker with a screen of 10 by 10 lights, sold in 2015. This firmware, in Rust, replaces the one it came with: better sound, a menu, new scenes, a standby it wakes from by itself, and an open protocol. It works alone; nothing goes through an account or an application.
 
-## Status
+![Ten views](docs/images/views.gif)
 
-| Step | State |
+> **State.** Phones, sound, screen, buttons and standby have been used on a real box, run from its memory. The rest passes its tests in a simulated box. **Installing it for good has not been done on a real box yet.** The [table below](#what-is-proven) says which is which.
+
+## Before and after
+
+| | Original | This firmware |
+|---|---|---|
+| Sound from phones | SBC | **AAC** and SBC |
+| Tone | one equaliser, highs lost above 6 kHz | corrected from measurements, **bass boost** on two buttons |
+| Lost packets | not studied | hidden, no click |
+| 3.5 mm input | yes | yes, plays when plugged in, and leaves its place to a phone that starts |
+| Phones | not studied | 8 remembered, 2 connected, the last ones called when it wakes |
+| Volume | the application's command does nothing | one volume, shared with the phone |
+| Standby | none, off is off | wakes for a phone, a cable, the alarm, a button or a command |
+| Views | 8 | the same, and **pulse, fire and rain** |
+| Settings without an application | not studied | all in a **menu** on the box |
+| Alarm | once, 60 s | every day, sunrise, growing ring, snooze |
+| Sleep timer | stops at once | fades out |
+| Phone calls | yes | in a separate build |
+| Microphone | always there | **not in the default build**: the code to open it is absent |
+| Protocol | closed | [documented](docs/protocol.md), the original's commands kept |
+| Notifications from an iPhone | yes | no |
+| Recorded sounds and prompts | yes | short notes of its own |
+| Update | Bluetooth | USB |
+
+[All of what the original does](docs/original.md).
+
+## The sound
+
+![Level of each note, original and ours](docs/images/sound.svg)
+
+From 110 Hz to 8 kHz, ours stays 0.8 dB from the goal on average, 3.1 at worst; the original 2.3 and 7.8. One box, one place on a desk, a laptop's microphone. **Ours was measured; the original's curve is computed**, from the box without correction and the equaliser read in its firmware. [Method and numbers](docs/acoustics.md).
+
+## Use
+
+![The menu](docs/images/menu.png)
+
+| Button, from the left | Short | Long |
+|---|---|---|
+| power | battery | standby |
+| play | play, pause | pair a phone |
+| minus, plus | volume | previous, next |
+| light | next view | menu |
+| light and plus | bass boost | |
+
+First start: look for `AuraBox` on the phone, no code. [Everything else](docs/speaker.md).
+
+## Install
+
+Over USB, box closed. The original is saved first, and can be put back. Only one version of the original firmware is known; the tool refuses another before writing.
+
+**[Installation guide](docs/install.md)**. To try it without writing anything: [run it from the memory](docs/speaker.md#try-it-without-installing).
+
+| Build | Microphone |
 |---|---|
-| Control over Bluetooth | works |
-| USB boot mode, box closed | works |
-| Copy of the boot ROM and stage 1 | done |
-| Full flash backup | done, two identical reads |
-| Restore test with the original firmware | next |
-| Custom firmware in Rust, on the box | runs from RAM: screen, buttons, battery and temperature work |
-| Speaker: phones, SBC and AAC, standby, the home's commands | works on the box from RAM; its tone is being set |
+| `speaker.bin`, by default | cannot be opened |
+| `speaker-calls.bin` | open during a phone call only. [How](docs/calls.md) |
 
-## Rules
+## What is proven
 
-1. Nothing is written to the box before a verified full backup: two identical reads, kept in several places.
-2. The boot area of the flash is never written.
-3. The microphone is never active.
-4. Copies of the original firmware stay out of git (`dumps/` is ignored): they belong to Divoom.
+| | Simulated box | Real box |
+|---|---|---|
+| Phones, AAC, buttons, bass boost, standby | yes | **yes**: 3 min 50 s without a lost packet, processor 54 % busy, phone back in 0.3 s |
+| SBC, two phones | yes | no |
+| Normal sound of today | yes | **yes**, measured and chosen by ear. Bass boost of today: not heard |
+| Menu, alarm, sleep timer, 3.5 mm input | yes | no |
+| Calls | yes | no. It is not known yet if the radio gives the voice |
+| Backup of the original | yes | **yes**, two identical reads |
+| Install, update, restore, cable pulled in the middle | yes | no |
+| [Player for Music Assistant](home/README.md) | yes, with a real Sendspin server | no |
 
-## Documentation
+The simulated box runs the real program on an emulated chip, with a simulated phone on the other side:
 
-- [Firmware architecture and steps](docs/architecture.md)
-- [The speaker program](docs/speaker.md): what it does, buttons, how to run it
-- [Pairing, codecs and home audio](docs/pairing.md)
-- [Protocol of the original application](docs/bluetooth.md)
-- [Hardware](docs/hardware.md)
-- [What the box sounds like](docs/acoustics.md), measured
-- Registers, read from the original firmware: [radio](docs/radio.md), [sound](docs/audio.md), [power](docs/power.md)
-- [Original firmware layout](docs/firmware.md)
-- [USB boot mode and flashing](docs/usb-boot.md)
-- [Prior art](docs/prior-art.md)
-
-## Tools
-
-The tools that talk to the box need pyusb and libusb, and administrator rights on macOS. None writes to the flash.
-
-| Tool | Does |
+| Test | Result |
 |---|---|
-| `tools/read_boot.py` | copies the boot ROM and the start of RAM; run it first |
-| `tools/backup_flash.py` | copies the whole flash twice and compares |
-| `tools/run_ram.py` | runs a Rust program from RAM: `screen`, `inputs` or `speaker` |
-| `firmware/build.sh` | tests and builds the Rust firmware |
-| `tools/build.sh` | rebuilds `flash_reader.bin`, the RAM program of the backup |
-| `tools/disassemble.py`, `tools/stack_frames.py` | read a program: its instructions, and the functions that take the most stack |
-| `tests/test_backup.py`, `tests/test_run.py` | run the tools against a simulated box |
-| `tests/emulate.py`, `tests/speaker.py` | run the real programs in an emulated chip, with a simulated phone (unicorn, bumble, ffmpeg) |
-| `tests/bluetooth.py` | runs the Bluetooth host against Bumble, after `cargo build -p bluetooth --example speaker` in `firmware/` |
+| Whole-program scenarios | 25 of 25, and 27 of 27 with calls |
+| Pure note, AAC or SBC, 44.1 and 48 kHz | everything else 57 to 60 dB below |
+| Through the 3.5 mm input | 55 dB below |
+| Processor, music | 71 to 80 %, counted high on purpose |
+| Processor, standby | 0.7 % |
+| Crash, hang, silent radio, silent flash | the box recovers each time |
+| Microphone | every register write checked, no bit moved outside of a call |
 
-The tests have their own Python: `python3 -m venv .venv && .venv/bin/pip install -r tests/requirements.txt`, then `.venv/bin/python tests/speaker.py`.
+## For developers
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r tests/requirements.txt
+```
+
+```bash
+firmware/build.sh
+```
+
+```bash
+.venv/bin/python tests/speaker.py
+```
+
+The second needs Rust with `rust-src` and LLVM, the third ffmpeg.
+
+| Page | |
+|---|---|
+| [Architecture](docs/architecture.md) | crates, limits of the hardware |
+| [Protocol](docs/protocol.md) | drive the box from a script or an application |
+| [Hardware](docs/hardware.md), [radio](docs/radio.md), [sound](docs/audio.md), [power](docs/power.md) | registers, each with its evidence |
+| [USB boot](docs/usb-boot.md), [original protocol](docs/bluetooth.md) | how the box was opened up |
+| [Research](docs/pairing.md), [prior art](docs/prior-art.md) | notes from before |
+
+## Notes
+
+- Made without Divoom, for boxes one owns. It is at your own risk.
+- No copy of the original firmware is here, nor of Realtek's radio patch: yours are read from your own box, and stay on your computer.
+- No licence has been chosen yet.

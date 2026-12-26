@@ -1,5 +1,9 @@
 # What the box sounds like
 
+![Our normal sound and the original](images/sound.svg)
+
+Ours: measured, three passes averaged. Original: the box measured without correction, plus what the original's equaliser does at steps 8 to 11 of its volume (computed). Drawn by `tools/measure/plot.py`.
+
 Measured on 2026-12-26 with the microphone of a MacBook Pro (`tools/measure`), box beside it on a desk, screen towards it, volume 63 of 127, sweeps at a quarter of the full scale. dB against the mean from 300 to 1000 Hz of the box without correction, smoothed over 0.4 octave.
 
 | Hz | 63 | 80 | 100 | 125 | 160 | 250 | 350 | 500 | 800 | 1600 | 3000 | 5000 | 6300 | 8000 | 10000 |
@@ -37,8 +41,8 @@ The goal (`acoustics.goal`): flat, 2 dB more at 130 Hz, 3 dB less at 10 kHz, not
 `goal.json` comes from a loop: measure, correct, measure again, about 25 dB quieter than the first sweeps. It got there in one correction; the three passes that followed agree within 0.25 dB on average, so more passes would teach nothing. As they are heard, the candidates are 0.6 and 1.0 dB quieter than sound 3: a fair comparison. **`goal.json` was chosen by ear**, late and quiet. The +9 dB of highs is the part to doubt: right for this side of the box, perhaps too much for another.
 
 ```bash
-/opt/homebrew/bin/python3 tools/measure/measure.py approach dumps/measure/loop.json --volume 4 --level 0.04
-/opt/homebrew/bin/python3 tools/measure/measure.py listen tools/measure/soft.json tools/measure/goal.json
+python3 tools/measure/measure.py approach dumps/measure/loop.json --volume 4 --level 0.04
+python3 tools/measure/measure.py listen tools/measure/soft.json tools/measure/goal.json
 ```
 
 `boost.json` is `goal.json` with +11.5 dB at 118 Hz: wider and higher than the first bass boost, where the driver still plays what it is asked. Computed, neither measured nor heard.

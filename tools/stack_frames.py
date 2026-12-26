@@ -1,9 +1,9 @@
 """The functions that take the most stack: stack_frames.py [screen | inputs | speaker]"""
-import collections, re, struct, subprocess, sys
+import collections, re, shutil, struct, subprocess, sys
 from pathlib import Path
 
 BUILT = Path(__file__).parent.parent / "firmware/target/armv5te-none-eabi/release"
-OBJDUMP = "/opt/homebrew/opt/llvm/bin/llvm-objdump"
+OBJDUMP = shutil.which("llvm-objdump") or "/opt/homebrew/opt/llvm/bin/llvm-objdump"
 
 
 def frames(program):

@@ -30,9 +30,10 @@ The feature is called `calls` in the crates `bluetooth`, `player`, `product` and
 
 ## What keeps it closed
 
-1. `board::registers::write` is the only way to a register. In the default build it forces the bits of the microphone off, always. With `microphone` it does the same until `microphone::open`, which only the start of a voice link calls.
-2. The simulator has its own copy of the rule. It fails any test in which a bit moves outside of a call, and checks the registers after the call.
-3. A test of the default build has a phone ask for a voice link: refused, and nothing in the program could listen.
+1. `board::registers::write` is the only way to a register. In the default build it forces the bits of the microphone off, always. With `microphone` it does the same until `recorder::open(Source::Microphone)`, which only the start of a voice link calls.
+2. The 3.5 mm input uses the same recorder of the chip. While it plays, the bits they share are unlocked; those of the microphone itself (its amplifier, its supply, its way to the recorder) stay forced off.
+3. The simulator has its own copy of the rule. It fails any test in which a bit moves outside of a call, and checks the registers after the call.
+4. A test of the default build has a phone ask for a voice link: refused, and nothing in the program could listen.
 
 ## Hands-free profile
 
@@ -70,4 +71,4 @@ Read from the original firmware. Addresses are complete; the converter is shared
 | `0x410010` | 4 bits per buffer: pieces of 64 bytes ready |
 | `0x490000` | 0 on; 14, 15 number of channels |
 
-`board/src/microphone.rs` has the order. At 240 MHz a divider of 59 gives 7945 Hz, brought to 8000 before it leaves.
+`board/src/recorder.rs` has the order. The 3.5 mm input goes through it too: [audio.md](audio.md#the-35-mm-input). At 240 MHz a divider of 59 gives 7945 Hz, brought to 8000 before it leaves.

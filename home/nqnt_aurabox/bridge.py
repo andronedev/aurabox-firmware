@@ -131,7 +131,7 @@ class Bridge:
         self._lights = Lights()
         self.client = SendspinClient(
             identity, NAME, [Roles.PLAYER, Roles.VISUALIZER], pairing_store=store,
-            device_info=DeviceInfo(product_name=NAME, manufacturer="NQNT"),
+            device_info=DeviceInfo(product_name=NAME, manufacturer="Divoom"),
             player_support=ClientHelloPlayerSupport([FORMAT], buffer_capacity=3 * BYTES_PER_SECOND),
             visualizer_support=ClientHelloVisualizerSupport(buffer_capacity=65_536),
             visualizer_state=VisualizerStatePayload(

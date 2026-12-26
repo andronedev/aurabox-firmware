@@ -1,4 +1,4 @@
-"""Writes the chosen sounds into the player: /opt/homebrew/bin/python3 tools/measure/sounds.py"""
+"""Writes the chosen sounds into the player: python3 tools/measure/sounds.py"""
 import json, pathlib
 
 import acoustics as ac

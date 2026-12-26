@@ -86,6 +86,7 @@ Read from the original firmware, then checked on the box on 2026-12-24 with `inp
 | Plus button | GPIO 15, low when pressed | fourth |
 | Light button | GPIO 2, high when pressed | fifth |
 | Plugged in | `0x400098` bit 23, "GPIO 19" for the original firmware | 1 = external power (0 not seen yet) |
+| Cable in the 3.5 mm input | GPIO 42, `0x400098` bit 20 | 1 = something is in. Read from the original (`0x803510`, checked every 50 ms), **not tried on the box** |
 | Battery | slow converter, `0x400070` bits 19:10, x 4500 / 1024 mV | empty below 3,600 mV, full from 3,920 mV, 6 steps (`0x82DA3C`) |
 | Thermistor | slow converter, `0x400070` bits 9:0, x 3300 / 1024 mV | (23438 - 10 mV) / 277 in Celsius, average of 8 readings (`0x82D15C`) |
 

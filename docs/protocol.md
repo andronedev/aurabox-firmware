@@ -14,7 +14,7 @@ Everything another device can ask the box, with our firmware. It is written for 
 
 - Bluetooth Classic only, version 4.0. No Bluetooth LE.
 - Every way needs a paired and encrypted link. Pairing has no code: hold **play** one second, or send `E2 01`; it stays open 3 minutes. A device that is not paired is refused outside of it.
-- 8 devices are remembered, 2 can be connected at a time. When a third is remembered beyond 8, the one unused for longest is forgotten.
+- 8 devices are remembered; a ninth takes the place of the one unused for longest. 2 can be connected at a time.
 - The box is found under the name `AuraBox`.
 - In standby the box still listens: connect and send `E0 01`.
 
@@ -51,7 +51,7 @@ A command is `code | data`. The answer is `04 | code | 55 | values`, or `04 | co
 | `0B` | is there music | | 0, 1 | yes |
 | `12` | skips | 0 previous, 1 next, other: play or pause | | yes |
 | `05` | source | 0 Bluetooth, which switches on; 9 none, which switches off | | yes, more sources |
-| `13` | reads the source | | always 0 | yes |
+| `13` | reads the source | | always 0, also when the 3.5 mm input plays | yes |
 | `10` | reads the battery | | millivolts, 2 bytes | yes |
 
 ### State
@@ -61,7 +61,7 @@ A command is `code | data`. The answer is `04 | code | 55 | values`, or `04 | co
 | 0 | version of this table: 1. Others may come after its ten bytes |
 | 1 | 1 on, 0 standby |
 | 2 | volume, 0 to 127 |
-| 3 | 1 when there is music |
+| 3 | 1 when there is music, from a device or the 3.5 mm input |
 | 4 | view, see `45` |
 | 5 | battery, steps shown on the screen |
 | 6 | 1 when plugged in |

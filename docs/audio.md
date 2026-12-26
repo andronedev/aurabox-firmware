@@ -321,6 +321,24 @@ The playback of section 3 contains none of these.
 
 Two rules for an automatic check: (1) no write to 0x490000 or 0x400028 at all; (2) for every other register, `new & must_be_0 == 0`, and no bit of the *must stay 1* column goes from 1 to 0.
 
+### The 3.5 mm input
+
+It goes through the same recorder, so our firmware has two locks (`board/src/registers.rs`):
+
+| Lock | Holds | Opened |
+|---|---|---|
+| microphone | R6C bit 12, R68 bits 2, 4, 8 and 30, R5C bit 15 | never in `speaker.bin`; during a call in `speaker-calls.bin` |
+| recorder | the rest of the table | while the input plays, or during a call |
+
+| Step | Bits |
+|---|---|
+| Amplifier on | R68 1:0 cleared |
+| To the recorder | R68 bit 29, both channels: 27:26 set, 25:22 cleared |
+| Gain | R68 16:13, 3 of 15 as the original |
+| Stereo | 0x490000 bit 14 |
+| Rate | 0x400064 bit 12 for 256 times; 240 MHz / 21 / 256 = 44643 Hz |
+| Settling | 300 ms, as the original |
+
 Gain-only bits, no power: R68 [12:10], 9 (microphone), [16:13] (line-in) (P 0x8B0218, 0x8B01FA).
 
 **Shared bits, to know when reading the check:**

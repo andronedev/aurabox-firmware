@@ -83,6 +83,7 @@ fn main() {
     }
     print("pairing", 1_000, &scenes::pairing(0));
     print("paired", 1_000, &scenes::paired());
+    print("cable", 1_000, &scenes::cable());
     for (name, track) in
         [("play", Track::Play), ("pause", Track::Pause), ("next", Track::Next), ("previous", Track::Previous)]
     {

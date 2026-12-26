@@ -6,22 +6,23 @@ What it does, read in its code and seen on one box. Only one version is known, t
 
 | Function | Original | Ours |
 |---|---|---|
-| Music over Bluetooth | SBC | SBC and AAC |
-| Several phones | one at a time | two connected, eight remembered |
+| Music over Bluetooth | SBC, the only decoder found | SBC and AAC |
+| 3.5 mm input | yes | yes, it plays as soon as a cable is in |
+| Several phones | not studied | two connected, eight remembered |
 | Volume | its own; the application's command changes nothing | shared with the phone, both ways |
 | Tone | one equaliser | measured correction, and a bass boost |
-| Standby | none: off is off | wakes by phone, server, alarm or button |
+| Standby | none: switched off, Bluetooth is off too | a phone, a server, the alarm, a cable or a button wake it |
 | Clock, temperature, lamp, music, forest, party, rainbow, countdown | yes | yes |
 | Pictures and animations from the application | yes | yes |
 | Alarm | one, rings once for 60 s, no snooze | one, every day, sunrise, growing ring, snooze |
 | Sleep timer | stops at once | fades out |
-| Settings without a phone | few | menu on the box |
+| Settings without a phone | not studied | all of them, in a menu |
 | Phone calls | yes | in `speaker-calls.bin` |
 | Notifications of an iPhone, as pictures | yes, over Bluetooth LE | **no** |
 | Sounds of the alarm scenes | three recordings | **no**, one ring of ours |
 | Voice prompts | recordings | short notes |
 | Update over Bluetooth | yes | **no**, over USB |
-| Memory card, line in, FM | in the code, probably shared with other models: the box has no socket for them | **no** |
+| Memory card, FM | in the code, probably shared with other models: no socket nor radio chip was seen | **no** |
 
 Boxes seen so far have no card slot. If yours has one, please say so.
 
@@ -42,6 +43,16 @@ The common ones are in [protocol.md](protocol.md).
 | `50` | shows the picture of a notification |
 | `80`, `81` | serial number |
 | `90` to `96` | firmware update |
+
+## How it answers
+
+Measured on 2026-12-24 from a Mac, over the serial port.
+
+| | |
+|---|---|
+| One command and its answer | 35 to 80 ms, 210 at worst |
+| Pictures sent without waiting | 40 a second, all acknowledged |
+| Pictures, waiting each time | 14 a second |
 
 Quirks: `43` is answered with the code `34`; `3E` and unknown codes get no answer; `08` is acknowledged and has no effect.
 

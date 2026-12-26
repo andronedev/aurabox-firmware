@@ -1,4 +1,6 @@
-# Writing firmware and USB boot mode
+# USB boot mode, from the inside
+
+How to use it: [install.md](install.md). This page is what was found, in the order it was found, and how the tools work.
 
 | Way | Known | On this Aurabox |
 |---|---|---|
@@ -26,7 +28,7 @@ The stage 1 header declares the flash as JEDEC `C8 40 16`, `0x400000` bytes (4 M
 
 ## Full flash backup
 
-**Done and verified on 2026-12-24**: two full reads, identical, 4,194,304 bytes, sha256 `3596d1cd3fabde1fdeb552467b9d3a396ae615410488a3fef6d25bef76d2a031`, about 2 min 30 s each. The start matches the stage 1 read from RAM. The size comes from the stage 1 header and is proved by the address wrapping to zero exactly there; the identifier command answered `00 00 00` on one run and `c8 40 16` on the next (see below). Kept in `dumps/` on the Mac and in `Backup/Aurabox` on the home drive, with checksums. Simulated box: `python3 tests/test_backup.py`.
+**Done and verified on 2026-12-24**: two full reads, identical, 4,194,304 bytes, sha256 `3596d1cd3fabde1fdeb552467b9d3a396ae615410488a3fef6d25bef76d2a031`, about 2 min 30 s each. The start matches the stage 1 read from RAM. The size comes from the stage 1 header and is proved by the address wrapping to zero exactly there; the identifier command answered `00 00 00` on one run and `c8 40 16` on the next (see below). Kept in `dumps/`, which git ignores. Simulated box: `python3 tests/test_backup.py`.
 
 The boot ROM has no command to read the flash, only memory. `tools/backup_flash.py` therefore puts a 720-byte program (`tools/flash_reader.c`) in RAM at `0x80C000`, runs it for each 32 KB block, and reads the block back from RAM at `0x818000`. The program knows two flash commands, `9F` (identifier) and `03` (read). Nothing is written to the flash, and switching off erases the program.
 
@@ -55,4 +57,8 @@ Read from the ROM and stage 1 code:
 
 Read from the code, not tried on the box, except the first line. In the two "no" cases the way back is to open the box and keep the flash from answering at power on.
 
-So a custom application must test the buttons before anything else, and the first tests should run from RAM, with nothing written.
+So the installer never writes the header, stage 1 or the start of the application. Ours takes over after the test of the buttons, and `install.py` writes its hook last.
+
+## The installer
+
+`tools/flash_writer.c` runs from the RAM like the reader, for one block of 4 KB at a time: it compares, erases and writes only if needed, and reads back. It holds its own list of the blocks it may write, and refuses all others whatever it is asked. `tests/test_install.py` cuts it at ten places and checks that running it again always ends right.

@@ -1,4 +1,4 @@
-"""The measurements, checked on a made-up speaker: /opt/homebrew/bin/python3 tests/test_measure.py"""
+"""The measurements, checked on a made-up speaker: python3 tests/test_measure.py"""
 import pathlib, sys
 
 import numpy as np

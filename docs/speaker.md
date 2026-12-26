@@ -1,45 +1,63 @@
 # The speaker program
 
-The whole firmware, run from RAM over USB: nothing is written to the flash. Tested in an emulated box ([`tests/speaker.py`](../tests/speaker.py)).
-
-## On the real box
-
-| Run | Works | Does not |
-|---|---|---|
-| 2026-12-25, first | screen, buttons, battery, temperature, converter opened and closed, radio reset and its version (RTL8761A, Bluetooth 4.0), end | patch of the radio not read: [first flash command lost](usb-boot.md); converter [twice as fast](audio.md) as thought. Both fixed since |
-| 2026-12-25, third | phone paired without a code, AAC at 44.1 kHz, 95 s of music without a lost packet, buttons, standby, the phone back in 0.6 s and the box woken by the music. Clear sound, the voices well heard | flat, hollow, little bass: no equaliser yet. Processor busy 90 to 97 % of the time, 27 then 44 blocks missing (10 and 16 ms): it was left at [60 MHz](hardware.md). Three sounds and 120 MHz since |
-| 2026-12-25, fourth | the known phone back 0.3 s after the radio is ready, 3 min 50 s of AAC without a lost packet or a missing block, processor 54 % busy, the three sounds changed live, clock given back to USB boot | sound 3 liked best, but the box does not fill the room yet: see the sounds refused below. The first flash command after a cold start has still not been met again (`FlashTries` 1) |
-| 2026-12-25, last | about 10 min of loud music without the cable, on the battery, in another room (told by the listener) | the log is lost once the cable is pulled |
-
-## What it does
-
-| Need | How |
-|---|---|
-| Pair a phone | no code; open for 3 minutes, at the first start by itself, later by holding play |
-| Come back | the box calls its last phones when it wakes; a phone that calls is answered within 160 ms of listening |
-| Phones kept | 8, with their keys |
-| Sound | AAC-LC (first choice) or SBC up to bitpool 94, 44.1 or 48 kHz, mixed to mono |
-| Waiting line | 150 ms; the delay is told to the phone, for videos |
-| Clocks | the box follows the phone's by resampling, at most 0.2 % |
-| Lost packets | hidden by a short fade, no click |
-| Tone | normal or bass boost, below |
-| Protection | 80 Hz high-pass, the original's volume table, no more bass than the converter has room for |
-| Two phones | both connected, one heard |
-| Original application | its serial port and commands still work, see below |
-| Microphone | no hands-free profile; every register write is checked |
+What the box does, button by button, and what is inside. Two builds, the same but for [phone calls](calls.md).
 
 ## Buttons
+
+From left to right.
 
 | Button | Short | Long (1 s) |
 |---|---|---|
 | power | battery level | standby |
 | play | play, pause | pairing |
 | minus, plus | volume | previous, next |
-| light | next view | brightness |
-| plus and light together | bass boost on or off, its shape on the screen | |
-| minus and plus together, 3 s | | end of the program (RAM runs only) |
+| light | next view | menu |
+| light and plus together | bass boost on or off | |
 
-In standby any button wakes the box, and so do the home and music that starts.
+In standby any button wakes the box, and so do a phone that plays, a cable plugged in, the alarm and a [command](protocol.md). On the battery, 15 minutes of standby switch it off; the alarm still wakes it.
+
+| While | |
+|---|---|
+| the alarm rings | power stops it, any other button gives 9 more minutes |
+| the 3.5 mm input plays | play silences it, play again brings it back |
+| a phone rings (build with calls) | play answers, power refuses |
+
+## Menu
+
+![The menu](images/menu.png)
+
+Long press on **light**. Minus and plus choose, then change; light or play goes in and to the next field; power, or a long press on light, leaves. It closes alone after 15 s.
+
+| Item | Choices |
+|---|---|
+| brightness | 8 levels |
+| sound | normal, bass boost |
+| lamp | 7 colours |
+| sleep | off or a number of minutes; the sound fades out at the end |
+| alarm | hour, minute, on or off |
+| clock | hour, minute, 12 or 24 hours |
+| unit | Celsius, Fahrenheit |
+
+Settings and phones are kept in the flash, in two copies written in turn, and only while nothing plays.
+
+## Views
+
+![The views](images/views.gif)
+
+Light goes from one to the next. Music, pulse and fire follow the sound. The sunrise comes with the alarm: the screen brightens, then the ring grows.
+
+![Notices](images/notices.png)
+
+## Sound sources
+
+| Source | How |
+|---|---|
+| Phones | paired without a code. Open for 3 minutes at the first start, later by holding play. 8 remembered, 2 connected, one heard. The box calls its last phones when it wakes |
+| Codecs | AAC-LC first, or SBC up to bitpool 94; 44.1 or 48 kHz, mixed to mono |
+| 3.5 mm input | plugging a cable plays it and pauses the phone. **The last one to start is heard**: a phone that plays takes over, the cable comes back after. About 70 ms late (computed) |
+| Waiting line | 150 ms for Bluetooth, told to the phone so that videos stay in step |
+| Clocks | the box follows the phone's by resampling, at most 0.2 % |
+| Lost packets | hidden by a short fade, no click |
 
 ## Normal and bass boost
 
@@ -54,9 +72,9 @@ Light and plus together switch the bass boost (`player::shaper`). It starts with
 - **Less of everything when it is loud**: from step 11 the highs, and from step 10 the bass, shrink to what the converter has room for. When the sum still asks for too much, the bass alone gives way, in less than 1 ms, and comes back in half a second.
 - **Two high-passes**, near 80 Hz, always there: under 90 Hz the driver invents more than it plays.
 
-A third sound is only reached by the home's commands, to be tuned while it plays: four free filters, the first three kinds in the order of the others.
+A third sound is only reached by [commands](protocol.md#sound), to be tuned while it plays: four free filters.
 
-Tried on 2026-12-25:
+### Sounds tried on 2026-12-25
 
 | Sound | Verdict |
 |---|---|
@@ -91,49 +109,53 @@ A program from RAM that hangs would leave a dead box until the power is cut, wit
 
 The log then has `Crash`, `CrashPlace` and the last calls (`CrashTrail`): addresses to look up in the program of the same build with `llvm-objdump -d -C`.
 
-## Commands
-
-Original application, over the serial port ([format](bluetooth.md)): volume, play state, clock, brightness, view, lamp colour, pictures and animations. Not kept: alarms, sleep timer, temperature unit; the box refuses them.
-
-The home, over its own channel (L2CAP `0x1001`, encrypted, no framing) or the serial port:
-
-| Command | Data | Answer |
-|---|---|---|
-| `E0` power | 0 standby, 1 on | |
-| `E1` state | | format 1, on, volume (0 to 127), playing, view, battery level, plugged in, degrees, links, pairing |
-| `E2` pairing | 0, 1 | |
-| `E3` play or pause, `E4` next, `E5` previous | | |
-| `E6` sound | 0 normal, 1 bass boost, 2 the one to tune | |
-| `E7` tune the third sound | place, 0 to 3, then five 32-bit numbers, low byte first: b0, b1, b2, a1, a2 of a filter, out of 2^29 | |
-
 ## Memory
 
-| Address | Size | Content |
-|---|---|---|
-| `0x800018` | 8 | interrupt vectors, called by the boot ROM |
-| `0x800020` | 960 | interrupt stacks |
-| `0x800400` | 1 KB | table of pages, for the caches |
-| `0x800800` | 13.5 KB | log (304 notes), lines from and to the radio, state of the radio |
-| `0x803E00` | 192 | known phones |
-| `0x804040` | 134 KB | program and data |
-| `0x825800` | about 5 KB | stack, on the boot ROM's |
-| `0x827000` | 1.5 KB | buffers of the peripherals |
+The chip has 160 KB, and the program lives in it whole.
 
-It is nearly full: `build.sh` prints the sizes, and the log ends with the bytes of stack never used (`StackLeft`).
+| Address | Content |
+|---|---|
+| `0x800018` | interrupt vectors, called by the boot ROM |
+| `0x800020` | interrupt stacks |
+| `0x800400` | table of pages, for the caches |
+| `0x800800` | lines from and to the radio, state, a little code |
+| `0x803E00` | known phones, count of crashes, how the program was started |
+| `0x804040` | program and data, then the log |
+| up to `0x826F00` | stack, on the boot ROM's |
+| `0x827000` | buffers of the serial port, the sound, the recorder |
 
-## Measured in the emulator
+It is nearly full. The tests fail when less than 600 bytes of stack were never used; the lowest seen is 1420, and 852 with calls.
+
+## Tested in a simulated box
+
+[`tests/speaker.py`](../tests/speaker.py) runs the real program in an emulated chip, with a simulated phone.
 
 | | |
 |---|---|
-| Processor, music | 68 to 76 %, at 120 MHz and two cycles per instruction. The box needs less: 54 % where the emulator said 63 |
-| Processor, standby | 0.5 % |
-| Pure 1 kHz note | everything else 58 to 61 dB below, at half volume |
-| Stack never used | 1.8 KB in AAC, 3 KB in SBC |
+| Processor, music | 71 to 80 %, at 120 MHz and two cycles per instruction. The real box needs less: 54 % where the emulator said 63 |
+| Processor, 3.5 mm input | 53 % |
+| Processor, standby | 0.7 % |
+| Pure 1 kHz note | everything else 57 to 60 dB below; 55 dB through the input |
 
 The emulator follows what these pages say of the chip. It proves the program, not the pages.
 
-## Run it
+## On the real box
 
-1. Start the box in USB boot: plugged into the Mac, off, hold **play** and press **power**.
-2. `sudo /opt/homebrew/bin/python3 tools/run_ram.py speaker`
-3. To end, hold minus and plus together until the screen goes dark, then press Enter. After a red 5, press Enter too. The log is printed and kept in `dumps/`; the phones come back at the next run.
+From the RAM only, nothing written.
+
+| Run | Works | Does not |
+|---|---|---|
+| 2026-12-25, first | screen, buttons, battery, temperature, converter opened and closed, radio reset and its version (RTL8761A, Bluetooth 4.0), end | patch of the radio not read: [first flash command lost](usb-boot.md); converter [twice as fast](audio.md) as thought. Both fixed since |
+| 2026-12-25, third | phone paired without a code, AAC at 44.1 kHz, 95 s of music without a lost packet, buttons, standby, the phone back in 0.6 s and the box woken by the music. Clear sound, the voices well heard | flat, hollow, little bass: no equaliser yet. Processor busy 90 to 97 % of the time, 27 then 44 blocks missing (10 and 16 ms): it was left at [60 MHz](hardware.md). Three sounds and 120 MHz since |
+| 2026-12-25, fourth | the known phone back 0.3 s after the radio is ready, 3 min 50 s of AAC without a lost packet or a missing block, processor 54 % busy, the three sounds changed live, clock given back to USB boot | sound 3 liked best, but the box does not fill the room yet: see the sounds refused below. The first flash command after a cold start has still not been met again (`FlashTries` 1) |
+| 2026-12-25, last | about 10 min of loud music without the cable, on the battery, in another room (told by the listener) | the log is lost once the cable is pulled |
+
+Not yet tried on the real box: the menu, the alarm and the clock, the settings kept in the flash, the 3.5 mm input, calls, starting from the flash.
+
+## Try it without installing
+
+It runs from the RAM and is gone when the box is switched off.
+
+1. Start the box in [USB boot](install.md#usb-boot).
+2. `sudo .venv/bin/python tools/run_ram.py speaker`
+3. To end, hold minus and plus together until the screen goes dark (3 s), then press Enter. The log is printed and kept in `dumps/`.

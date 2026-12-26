@@ -13,7 +13,7 @@ COLORS = ["#17181c", "#ff4338", "#2fe06a", "#ffc928", "#3f6bff", "#ff4fd0", "#35
 CASE, LABEL = "#0b0c0e", "#9aa0aa"
 VIEWS = ["clock", "music", "pulse", "fire", "rain", "temperature", "forest", "rainbow", "party", "sunrise"]
 MENU = ["brightness", "sound", "lamp", "sleep", "alarm", "clock", "unit"]
-OTHERS = ["volume", "battery", "bass-boost", "pairing", "paired", "play", "pause", "next"]
+OTHERS = ["volume", "battery", "bass-boost", "pairing", "paired", "cable", "play", "pause", "next"]
 CALLS = ["call-in", "in-call", "call-muted"]
 
 
@@ -66,7 +66,7 @@ def main():
     cells = [(name, found[f"menu-{name}"][0]) for name in MENU]
     cells += [("", found[f"set-{name}-{field}"][0]) for name, field in settings.items()]
     sheet(cells, 7, 8).save(OUT / "menu.png")
-    sheet([(name, found[name][0]) for name in OTHERS], 8, 8).save(OUT / "notices.png")
+    sheet([(name, found[name][0]) for name in OTHERS], 9, 8).save(OUT / "notices.png")
     sheet([(name.replace("call-in", "ringing"), found[name][0]) for name in CALLS], 3, 8).save(OUT / "calls.png")
     if "--all" in sys.argv:  # to look at each of them
         cells = [(name, pictures[len(pictures) // 3]) for name, pictures in found.items()]

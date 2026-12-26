@@ -1,5 +1,7 @@
 # Protocol of the original application
 
+First measurements, before our firmware. The full and current description is in [protocol.md](protocol.md).
+
 Measured on 2026-12-24 on the real device, from the Mac through Chrome's Web Serial (Bluetooth Classic, SPP, service UUID 0x1101, name `AuraBox-audio`).
 An acknowledgement proves the device accepted a command, not what the screen showed.
 

@@ -1,6 +1,8 @@
-# Pairing, codecs and home audio
+# Research: pairing, codecs, synchronised sound
 
-Read on 2026-12-24. Host: ARM926, 200 MHz, no floating-point unit, about 160 KB of RAM.
+Notes of 2026-12-24, written **before** the firmware and kept for their sources. What was built is in [speaker.md](speaker.md), [protocol.md](protocol.md) and [`home`](../home/README.md): our own channel carries commands and pictures, not sound.
+
+ Host: ARM926, 200 MHz, no floating-point unit, about 160 KB of RAM.
 
 Evidence marks:
 
@@ -18,7 +20,7 @@ Evidence marks:
 |---|---|---|---|
 | 1 | Speaker calls its last phones at wake-up, scans fast, pairs without a code | nothing to do on the phone after the first time | medium, all ours |
 | 2 | Correct class, name and inquiry response | found by name at once | very low |
-| 3 | NFC sticker with a Bluetooth record | first pairing by a tap on GrapheneOS, no Play services | sticker, no firmware code |
+| 3 | NFC sticker with a Bluetooth record | first pairing by a tap on Android, without Play services | sticker, no firmware code |
 | 4 | Prove EDR on the box | Android SBC goes from 229 to 328 kbit/s | low, a test |
 | 5 | AAC-LC | best codec the iPhone offers; Pixel too | medium |
 | 6 | Home audio: A2DP from the Pi first, then our channel carrying mono FLAC | lossless, timestamps, screen frames | low, then high |
@@ -82,7 +84,7 @@ Ask the chip at step 3: Read Local Version, Supported Commands, Supported Featur
 
 ## 4. Quick connection
 
-### Ranked for this user
+### Ranked
 
 | Rank | Method | On the speaker | Registration | GrapheneOS | iPhone |
 |---|---|---|---|---|---|

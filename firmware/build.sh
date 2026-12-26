@@ -19,8 +19,7 @@ build() {
 build
 # With phone calls, and so with the microphone, which the other does not contain.
 build --bin speaker --features calls --target-dir target/calls
-llvm="$(brew --prefix llvm@14 2>/dev/null)/bin"
-[ -x "$llvm/llvm-objcopy" ] || llvm="$(brew --prefix llvm)/bin"
+. ./llvm.sh
 for program in screen inputs speaker; do
     "$llvm/llvm-objcopy" -O binary target/armv5te-none-eabi/release/$program target/$program.bin
     ls -l target/$program.bin
