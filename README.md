@@ -40,10 +40,10 @@ What the box shows, the phone shows, and takes its colour.
 
 **[Download the APK](https://github.com/andronedev/aurabox-android/releases)** · [Source](https://github.com/andronedev/aurabox-android) · Android 8 or later, a beta as well. It has a demo, to look around without a box.
 
+## Install
+
 > [!WARNING]
 > **Version 1 is a beta.** It is installed on one real box, its author's. Save the original firmware first: the guide starts with that, and it can be put back. [What has been tried, and where](docs/tests.md).
-
-## Install
 
 Over USB, box closed, from macOS or Linux.
 
