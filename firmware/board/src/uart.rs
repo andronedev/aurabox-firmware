@@ -58,8 +58,8 @@ pub enum Speed {
 // Outside of the program's memory, which has no room to spare: `open` prepares them.
 #[unsafe(link_section = ".lines")]
 static RECEIVED: Ring<u8, ROOM> = Ring::new(0);
-/// 90 ms of the radio at its fastest. The microphone takes some of that memory.
-const ROOM: usize = if cfg!(feature = "microphone") { 4096 } else { 8192 };
+/// 44 ms of the radio at its fastest.
+const ROOM: usize = 4096;
 #[unsafe(link_section = ".sent")]
 static TO_SEND: Ring<u8, 2048> = Ring::new(0);
 static IS_OPEN: Shared<bool> = Shared::new(false);

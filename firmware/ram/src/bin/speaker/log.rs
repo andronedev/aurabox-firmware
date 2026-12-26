@@ -73,6 +73,8 @@ pub enum Note {
     #[cfg_attr(not(feature = "calls"), expect(dead_code))]
     Voice,
     Ended,
+    /// The 3.5 mm input is played, or not any more.
+    Input,
 }
 
 const MOST: usize = if cfg!(feature = "calls") { 46 } else { 126 };

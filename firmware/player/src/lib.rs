@@ -10,9 +10,7 @@ mod shaper;
 mod sounds;
 mod taps;
 
-use audio::Concealment;
-#[cfg(feature = "calls")]
-use audio::Decoded;
+use audio::{Concealment, Decoded};
 use bluetooth::avdtp::{Codec, Format, Media};
 
 pub use analyser::Analyser;
@@ -28,7 +26,6 @@ pub const DELAY: u16 = 1_700;
 /// The waiting line the player aims at, in milliseconds. Long enough for a lost radio
 /// packet to be sent again several times.
 const TARGET: u32 = 150;
-#[cfg(feature = "calls")]
 pub const VOICE_RATE: u32 = 8_000;
 /// The largest block a decoder gives.
 const BLOCK: usize = audio::aac::FRAME;
@@ -56,9 +53,9 @@ pub struct Player {
     /// It stopped in the middle of the sound.
     is_cut: bool,
     format: Option<Format>,
-    /// The sound of a call: `format` only gives its rate.
-    #[cfg(feature = "calls")]
-    is_voice: bool,
+    /// Sound that comes as samples, not as packets of a phone: the line aimed at, in
+    /// milliseconds. `format` only gives its rate.
+    raw: Option<u32>,
     packets: Packets,
     sbc: audio::sbc::Decoder,
     aac: audio::aac::Decoder,
@@ -93,8 +90,7 @@ impl Player {
             state: State::Stopped,
             is_cut: false,
             format: None,
-            #[cfg(feature = "calls")]
-            is_voice: false,
+            raw: None,
             packets: Packets::new(),
             sbc: audio::sbc::Decoder::new(),
             aac: audio::aac::Decoder::new(),
@@ -130,10 +126,7 @@ impl Player {
     pub fn stop(&mut self) {
         self.is_cut |= self.state == State::Playing;
         self.state = State::Stopped;
-        #[cfg(feature = "calls")]
-        {
-            self.is_voice = false;
-        }
+        self.raw = None;
         self.packets.clear();
         self.sbc.reset();
         self.aac.reset();
@@ -149,28 +142,18 @@ impl Player {
         self.analyser.reset();
     }
 
-    /// Plays a call: `receive_voice` brings its sound.
-    #[cfg(feature = "calls")]
-    pub fn start_voice(&mut self, output_rate: u32) {
-        self.start(Format { codec: Codec::Sbc, sample_rate: VOICE_RATE, channels: 1 }, output_rate);
-        self.is_voice = true;
+    /// Plays samples that `receive_raw` brings: a call or the 3.5 mm input. They come at a steady
+    /// pace, and nobody wants to wait for them: a line of `target` milliseconds is enough.
+    pub fn start_raw(&mut self, sample_rate: u32, target: u32, output_rate: u32) {
+        self.start(Format { codec: Codec::Sbc, sample_rate, channels: 1 }, output_rate);
+        self.raw = Some(target);
     }
 
-    /// Samples of 16 bits, as the radio gives them.
-    #[cfg(feature = "calls")]
-    pub fn receive_voice(&mut self, bytes: &[u8]) {
-        if self.is_voice {
+    /// Samples of 16 bits, the low byte first.
+    pub fn receive_raw(&mut self, bytes: &[u8]) {
+        if self.raw.is_some() {
             self.packets.push(bytes, bytes.len() as u32 / 2);
         }
-    }
-
-    /// The line aimed at, in milliseconds: people who talk do not wait.
-    fn target(&self) -> u32 {
-        #[cfg(feature = "calls")]
-        if self.is_voice {
-            return 30;
-        }
-        TARGET
     }
 
     /// Whether the sound was cut since the last call: what comes next does not follow it.
@@ -253,7 +236,7 @@ impl Player {
     pub fn pull(&mut self, out: &mut [i16]) -> bool {
         out.fill(0);
         let Some(format) = self.format else { return false };
-        let target = self.target() * format.sample_rate / 1_000;
+        let target = self.raw.unwrap_or(TARGET) * format.sample_rate / 1_000;
         match self.state {
             State::Stopped => return false,
             State::Filling => {
@@ -311,12 +294,11 @@ impl Player {
         let (Some(format), Some((bytes, samples))) = (self.format, self.packets.front()) else { return false };
         let decoded = match format.codec {
             _ if bytes.is_empty() => None,
-            #[cfg(feature = "calls")]
-            _ if self.is_voice => {
+            _ if self.raw.is_some() => {
                 for (sample, bytes) in self.block.iter_mut().zip(bytes.chunks_exact(2)) {
                     *sample = i16::from_le_bytes([bytes[0], bytes[1]]);
                 }
-                Some(Decoded { consumed: bytes.len(), samples: bytes.len() / 2, sample_rate: VOICE_RATE })
+                Some(Decoded { consumed: bytes.len(), samples: bytes.len() / 2, sample_rate: format.sample_rate })
             }
             Codec::Sbc => self.sbc.decode(bytes, &mut self.block).ok(),
             Codec::Aac => self.aac.decode(bytes, &mut self.block).ok(),

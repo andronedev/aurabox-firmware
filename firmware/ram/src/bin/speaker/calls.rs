@@ -1,6 +1,6 @@
 //! The sound of a call, both ways. The microphone works as long as it lasts, and never else.
 
-use board::microphone;
+use board::recorder::{self, Source};
 use board::radio::Radio;
 use board::sound::Rate;
 use board::time;
@@ -8,6 +8,8 @@ use player::Player;
 
 /// Of the converter during a call.
 pub const RATE: Rate = Rate::Cd;
+/// The waiting line of the player, in milliseconds.
+const LINE: u32 = 30;
 /// The most bytes in a packet of the microphone.
 const PACKET: usize = 60;
 
@@ -36,10 +38,11 @@ impl Voice {
         if is_on != self.is_on {
             *self = Self { is_on, ..Self::new() };
             if is_on {
-                player.start_voice(RATE.hertz());
-                self.step = microphone::open() as i32;
+                player.start_raw(player::VOICE_RATE, LINE, RATE.hertz());
+                // In 65536ths of 8 kHz.
+                self.step = ((recorder::open(Source::Microphone) << 13) / 1_000) as i32;
             } else {
-                microphone::close();
+                recorder::close();
                 player.stop();
             }
         }
@@ -64,7 +67,7 @@ impl Voice {
         while self.place >= 1 << 16 {
             self.place -= 1 << 16;
             // The last one again when nothing waits: the first moments of a call.
-            self.last = [self.last[1], microphone::pop().map_or(self.last[1], i32::from)];
+            self.last = [self.last[1], recorder::pop().map_or(self.last[1], i32::from)];
         }
         let [before, after] = self.last;
         before + ((after - before) * (self.place >> 2) >> 14)

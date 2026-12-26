@@ -79,6 +79,9 @@ const FADE: u32 = 32;
 /// A phone that has just been called and did not answer is not called again before this.
 const CALL_PAUSE: u32 = 2_000;
 
+/// A plug on its way in touches on and off.
+const CABLE_CHECKS: u8 = 30;
+
 /// Pictures sent one after the other by the original application.
 const FRAMES: usize = 12;
 /// Plus and light together, in the order of `BUTTONS`.
@@ -90,6 +93,7 @@ enum Overlay {
     Battery,
     Paired,
     Connected,
+    Cable,
     Sound,
     Track(Track),
 }
@@ -167,6 +171,11 @@ pub struct Product {
     peers: [Peer; LINKS],
     /// The link that is heard.
     source: Option<LinkId>,
+    /// The 3.5 mm input: whether something is in it, checks in a row that said otherwise, and
+    /// whether the play button has silenced it.
+    has_cable: bool,
+    cable_checks: u8,
+    is_input_paused: bool,
     /// The next known phone to call, and when.
     call: Option<(usize, u32)>,
     clock: Clock,
@@ -223,6 +232,9 @@ impl Product {
             phones: Phones::new(),
             peers: [Peer { address: None, is_home: false, is_streaming: false, is_playing: false }; LINKS],
             source: None,
+            has_cable: false,
+            cable_checks: 0,
+            is_input_paused: false,
             call: None,
             clock: Clock::new(),
             celsius: None,
@@ -296,6 +308,35 @@ impl Product {
     /// The link whose music is to be played, if any.
     pub fn source(&self) -> Option<LinkId> {
         self.source
+    }
+
+    /// Whether the 3.5 mm input is to be played: it is, unless a phone plays.
+    pub fn is_input_heard(&self) -> bool {
+        #[cfg(feature = "calls")]
+        if self.is_in_call() {
+            return false;
+        }
+        self.has_cable && !self.is_input_paused && self.source.is_none() && self.power == Power::On
+    }
+
+    /// Whether something is in the 3.5 mm input, now. To call every 10 ms.
+    pub fn cable(&mut self, is_in: bool) {
+        self.cable_checks = if is_in == self.has_cable { 0 } else { self.cable_checks + 1 };
+        if self.cable_checks < CABLE_CHECKS {
+            return;
+        }
+        (self.has_cable, self.cable_checks, self.is_input_paused) = (is_in, 0, false);
+        if !is_in {
+            // A phone that has played on is heard again.
+            self.source = self.source.or_else(|| self.streaming());
+            return;
+        }
+        // Someone has just plugged it: this is what they want to hear.
+        self.set_power(Power::On);
+        if let Some(link) = self.source.take() {
+            self.act(Action::Press(link, Button::Pause));
+        }
+        self.show(Overlay::Cable);
     }
 
     pub fn phones(&self) -> &Phones {
@@ -376,6 +417,7 @@ impl Product {
         self.power = power;
         self.folding = Some(self.now);
         (self.menu, self.leaving, self.sleep, self.overlay) = (None, None, None, None);
+        self.is_input_paused = false;
         self.pairing_until = None;
         self.call = None;
         match power {
@@ -697,9 +739,12 @@ impl Product {
 
     fn stopped(&mut self, link: LinkId) {
         if self.source == Some(link) {
-            self.source =
-                self.peers.iter().position(|peer| peer.is_streaming).map(|i| LinkId(i as u8));
+            self.source = self.streaming();
         }
+    }
+
+    fn streaming(&self) -> Option<LinkId> {
+        self.peers.iter().position(|peer| peer.is_streaming).map(|i| LinkId(i as u8))
     }
 
     /// Executes a command and returns its answer.
@@ -718,7 +763,7 @@ impl Product {
                 self.set_volume((level * u32::from(FULL_VOLUME) / APPLICATION_STEPS) as u8);
             }
             Command::GetVolume => answer(&[self.application_volume()]),
-            Command::GetPlaying => answer(&[u8::from(self.source.is_some())]),
+            Command::GetPlaying => answer(&[self.is_playing().into()]),
             Command::SetTime(time, date) => {
                 self.clock.set(time, self.now);
                 self.act(Action::SetClock(time, Some(date)));
@@ -780,7 +825,7 @@ impl Product {
             FORMAT,
             u8::from(self.power == Power::On),
             self.volume,
-            u8::from(self.source.is_some()),
+            u8::from(self.is_playing()),
             View::ALL.iter().position(|view| *view == self.view).unwrap_or(0) as u8,
             self.battery.unwrap_or(0) as u8,
             u8::from(self.is_plugged),
@@ -819,21 +864,42 @@ impl Product {
         self.source.or_else(|| self.peers.iter().position(phone).map(|i| LinkId(i as u8)))
     }
 
+    fn is_playing(&self) -> bool {
+        self.source.is_some() || self.is_input_heard()
+    }
+
+    /// Whether the music buttons are for the 3.5 mm input: what plays there cannot be driven,
+    /// only silenced.
+    fn is_input_chosen(&self) -> bool {
+        self.has_cable && self.source.is_none() && self.power == Power::On
+    }
+
     fn press(&mut self, button: Button) {
-        if let Some(link) = self.player() {
-            self.act(Action::Press(link, button));
-            if self.power == Power::On {
-                self.show(Overlay::Track(match button {
-                    Button::Next => Track::Next,
-                    Button::Previous => Track::Previous,
-                    Button::Pause => Track::Pause,
-                    _ => Track::Play,
-                }));
+        if self.is_input_chosen() {
+            match button {
+                Button::Pause => self.is_input_paused = true,
+                Button::Play => self.is_input_paused = false,
+                _ => return,
             }
+        } else if let Some(link) = self.player() {
+            self.act(Action::Press(link, button));
+        } else {
+            return;
+        }
+        if self.power == Power::On {
+            self.show(Overlay::Track(match button {
+                Button::Next => Track::Next,
+                Button::Previous => Track::Previous,
+                Button::Pause => Track::Pause,
+                _ => Track::Play,
+            }));
         }
     }
 
     fn play_pause(&mut self) {
+        if self.is_input_chosen() {
+            return self.press(if self.is_input_paused { Button::Play } else { Button::Pause });
+        }
         match self.player() {
             Some(link) => {
                 let peer = self.peers[usize::from(link.0)];
@@ -977,6 +1043,7 @@ impl Product {
                 Overlay::Battery => scenes::battery(self.battery.unwrap_or(0), self.is_plugged),
                 Overlay::Paired => scenes::paired(),
                 Overlay::Connected => scenes::connected(),
+                Overlay::Cable => scenes::cable(),
                 Overlay::Sound => scenes::sound(self.sound),
                 Overlay::Track(track) => scenes::track(track),
             };

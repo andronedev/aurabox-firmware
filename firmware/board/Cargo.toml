@@ -9,5 +9,5 @@ display = { path = "../display" }
 sensors = { path = "../sensors" }
 
 [features]
-# The recorder of the chip. Without it the registers of the microphone are locked off.
+# Without it the registers of the microphone are locked off.
 microphone = []

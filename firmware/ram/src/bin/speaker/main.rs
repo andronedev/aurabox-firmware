@@ -7,6 +7,7 @@
 #[cfg(feature = "calls")]
 mod calls;
 mod cell;
+mod input;
 mod log;
 mod output;
 mod saved;
@@ -61,6 +62,7 @@ struct Speaker {
     /// The stream heard has just changed.
     started: Option<Format>,
     is_lost: bool,
+    input: input::Input,
     #[cfg(feature = "calls")]
     voice: calls::Voice,
 }
@@ -86,7 +88,7 @@ impl App for Speaker {
             #[cfg(feature = "calls")]
             Event::Voice(bytes) => {
                 self.voice.heard(bytes);
-                self.player.receive_voice(bytes);
+                self.player.receive_raw(bytes);
                 return;
             }
             #[cfg(feature = "calls")]
@@ -127,6 +129,9 @@ impl App for Speaker {
 impl Speaker {
     /// Plays the link that the product has chosen.
     fn follow(&mut self) {
+        if !self.product.is_input_heard() {
+            self.input.close(&mut self.player);
+        }
         #[cfg(feature = "calls")]
         if self.voice.follow(self.product.has_voice(), &mut self.player) {
             // Once the call is over, the music starts again as if it was new.
@@ -158,11 +163,13 @@ static SPEAKER: Global<Speaker> = Global::new(Speaker {
     heard: None,
     started: None,
     is_lost: false,
+    input: input::Input::new(),
     #[cfg(feature = "calls")]
     voice: calls::Voice::new(),
 });
-/// Apart: the rest of the memory is full.
-#[unsafe(link_section = ".zeroed")]
+/// Apart: the rest of the memory is full. With phone calls, code takes that place.
+#[cfg_attr(not(feature = "calls"), unsafe(link_section = ".zeroed"))]
+#[cfg_attr(feature = "calls", unsafe(link_section = ".late"))]
 static RADIO: Global<Radio> = Global::new(Radio::new());
 
 struct Screen {
@@ -214,7 +221,7 @@ impl Screen {
 
 #[inline(never)]
 fn draw(speaker: &mut Speaker, screen: &mut Screen) {
-    let levels = if speaker.heard.is_some() { speaker.player.levels() } else { SILENCE };
+    let levels = if speaker.heard.is_some() || speaker.input.is_open() { speaker.player.levels() } else { SILENCE };
     screen.show(speaker.product.picture(&levels));
 }
 
@@ -227,7 +234,8 @@ fn is_due(now: u32, due: &mut u32, period: u32) -> bool {
 }
 
 /// Tries twice, then shows what went wrong.
-#[cfg_attr(feature = "calls", unsafe(link_section = ".low"), inline(never))]
+#[unsafe(link_section = ".low")]
+#[inline(never)]
 fn start_radio(
     radio: &mut Radio,
     host: &mut Host,
@@ -388,6 +396,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
             }
             let is_ending = held & END_BUTTONS == END_BUTTONS;
             speaker.product.buttons(held);
+            speaker.product.cable(inputs::has_cable());
             let since = is_ending.then(|| end_since.unwrap_or(now));
             if since.is_some_and(|since| now.wrapping_sub(since) > END_TIME) {
                 break;
@@ -397,7 +406,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
         if is_due(now, &mut measure_due, MEASURE_PERIOD) {
             let celsius = (celsius_tenths(inputs::thermistor_mv()) + 5) / 10;
             speaker.product.sensors(celsius, inputs::battery_mv(), inputs::plugged_in());
-            keeper.tick(now, &speaker.product, speaker.heard.is_none());
+            keeper.tick(now, &speaker.product, speaker.player.is_stopped());
             if power::is_installed() {
                 if speaker.product.is_worn_out() {
                     end = End::Off;
@@ -425,6 +434,9 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
         }
         if let Some(format) = speaker.started.take() {
             output.set_rate(output::rate_for(format));
+        }
+        if speaker.product.is_input_heard() && output.is_open() {
+            speaker.input.play(&mut output, &mut speaker.player);
         }
         speaker.player.set_volume(speaker.product.heard_volume());
         output.set_ring(speaker.product.ring());
@@ -460,8 +472,7 @@ fn run(host: &mut Host, speaker: &mut Speaker, radio: &mut Radio, screen: &mut S
     write_counters(speaker, &output, radio, idle, &mut written);
     keeper.finish(&speaker.product);
     leave_alarm(&speaker.product);
-    #[cfg(feature = "calls")]
-    board::microphone::close();
+    board::recorder::close();
     screen.show(None);
     output.close();
     // What standby can switch off depends on the radio surviving this.
@@ -501,6 +512,12 @@ global_asm!(
     "1: cmp r0, r1",
     "strlo r2, [r0], #4",
     "blo 1b",
+    // Only now: the code copied above was loaded there.
+    "ldr r0, =late_start",
+    "ldr r1, =late_end",
+    "1: cmp r0, r1",
+    "strlo r2, [r0], #4",
+    "blo 1b",
     "ldr r0, =program_end",
     "ldr r2, ={paint}",
     "2: cmp r0, sp",
@@ -531,7 +548,7 @@ extern "C" fn main() {
     cpu::enable_caches();
     cpu::full_speed();
     log::start();
-    inputs::prepare_buttons();
+    inputs::prepare();
     let mut context = Context { screen: Screen { lines: Sm1640::new(Leds::claim()), shown: None }, end: End::Restart };
     let mut has_crashed = false;
     if interrupts.start() {

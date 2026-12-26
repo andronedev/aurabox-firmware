@@ -18,13 +18,14 @@ from unicorn.arm_const import UC_ARM_REG_CPSR
 
 import image, speaker_log
 from bluetooth import BOX, PHONE, Radio, Trust
-from chip import FROM_FLASH, IN_A, NO_MICROPHONE, ORIGIN, PROCESSOR, STACK, START, VOICE_BUFFER, Chip
+from chip import FROM_FLASH, IN_A, NO_MICROPHONE, ORIGIN, PROCESSOR, STACK, START, Chip
 
 ROOT = Path(__file__).parent.parent
 # With phone calls, or the one that has no microphone.
 HAS_CALLS = os.environ.get("CALLS") == "1"
 PROGRAM = ROOT / "firmware/target" / image.name(HAS_CALLS)
 ENTRY = 0x804040
+PLAY, LIGHT = 16, 2
 LIMIT = 100  # seconds; a test takes about ten on a computer at rest
 SPARE = 0x803F80  # RAM that a program run from RAM does not use
 PATCH, PATCH_LENGTH, CONFIG, ADDRESS = 0xC6490, 19060, 0xC6450, 0x1C05F4
@@ -588,6 +589,43 @@ async def test_the_alarm_rings_in_standby(world):
     assert world.chip.is_lit() and not world.chip.pin(34), "silent again"
 
 
+async def test_the_cable(world):
+    connection = await world.connect()
+    chip, tone = world.chip, lambda hertz, us: 4000 * math.sin(2 * math.pi * hertz * us / 1e6)
+    chip.plays = lambda us: (tone(1000, us), tone(1000, us))
+    await world.wait(500)
+    chip.has_cable = True
+    await world.sees("Input", 1)
+    await world.wait(1_200)
+    begin, idle, dry = chip.now, chip.idle, chip.dry
+    await world.wait(500)
+    heard = world.sound(begin)
+    pure = best_purity(heard[:4096], 1000, chip.rate())
+    print(f"    the cable: peak {max(map(abs, heard))}, everything else {pure:.0f} dB below, processor {load(world, begin, idle):.0f} %")
+    assert pure > 50 and chip.dry == dry and chip.voice_lost == 0, (pure, chip.voice_lost)
+
+    # Music from the phone at another rate, and the cable again after it.
+    stream = await world.play(connection, encode(48000, 4, 1000), 48000)
+    await world.sees("Input", 0)
+    assert chip.is_microphone_off(), "the recorder rests"
+    await world.wait(1_000)
+    assert chip.rate() > 47_000 and max(map(abs, world.sound(chip.now - 100_000))) > 500
+    await stream.stop()
+    await world.sees("Input", 1, times=2)
+    await world.wait(800)
+    assert chip.rate() < 45_000 and max(map(abs, world.sound(chip.now - 100_000))) > 400
+
+    # The play button, then the end of the cable.
+    await world.press(PLAY)
+    await world.sees("Input", 0, times=2)
+    await world.press(PLAY)
+    await world.sees("Input", 1, times=3)
+    chip.has_cable = False
+    await world.sees("Input", 0, times=3)
+    await world.wait(700)
+    assert chip.is_microphone_off() and not chip.pin(34)
+
+
 async def ring(world, connection):
     """The phone finds the hands-free port, and says that someone calls."""
     port, _, features = await hfp.find_hf_sdp_record(connection)
@@ -629,7 +667,6 @@ def ask_for_voice(world, connection):
             "output_coding_format": hci.CodingFormat(hci.CodecID.LINEAR_PCM)}))
 
 
-PLAY, LIGHT = 16, 2
 VOICE_TERMS = [field.name for field in dataclasses.fields(hci.HCI_Enhanced_Setup_Synchronous_Connection_Command)
                if field.init and field.name != "parameters"]
 
@@ -665,7 +702,7 @@ async def test_no_microphone_whatever_the_phone_asks(world):
     assert world.radio.refused_voice and all(link.handle == 0 for link in world.radio.sco_links.values())
     assert world.chip.is_microphone_off(), "microphone"
     program = PROGRAM.read_bytes()
-    assert b"AT+" not in program and struct.pack("<I", VOICE_BUFFER) not in program, "nothing that could listen"
+    assert b"AT+" not in program, "nothing that could answer"
 
 
 async def test_a_call_both_ways(world):

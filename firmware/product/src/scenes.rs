@@ -261,6 +261,11 @@ pub fn connected() -> Canvas {
     draw(&BLUETOOTH, Color::Green)
 }
 
+/// Something is in the 3.5 mm input.
+pub fn cable() -> Canvas {
+    draw(&PLUG, Color::Green)
+}
+
 /// A new phone is in.
 pub fn paired() -> Canvas {
     draw(&CHECK, Color::Green)
@@ -484,6 +489,19 @@ const BLUETOOTH: Icon = icon([
     b"....##....",
     b"....#.....",
     b"..........",
+]);
+
+const PLUG: Icon = icon([
+    b"....##....",
+    b"....##....",
+    b"...####...",
+    b"....##....",
+    b"...####...",
+    b"..######..",
+    b"..######..",
+    b"..######..",
+    b"...####...",
+    b"....##....",
 ]);
 
 const CHECK: Icon = icon([

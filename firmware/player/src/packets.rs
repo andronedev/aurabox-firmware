@@ -1,7 +1,8 @@
 //! The waiting line of packets, still encoded: ten times smaller than sound. A lost
 //! packet keeps its place in it, empty.
 
-const ROOM: usize = 12 * 1024;
+/// Phone calls need some of that memory.
+const ROOM: usize = if cfg!(feature = "calls") { 10 } else { 12 } * 1024;
 const MOST: usize = 64;
 
 #[derive(Clone, Copy)]

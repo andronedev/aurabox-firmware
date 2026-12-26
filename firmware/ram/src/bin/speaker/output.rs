@@ -91,6 +91,10 @@ impl Output {
         }
     }
 
+    pub fn is_open(&self) -> bool {
+        self.sound.is_some()
+    }
+
     pub fn is_broken(&self) -> bool {
         self.is_broken
     }

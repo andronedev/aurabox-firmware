@@ -4,8 +4,7 @@ ENTRY(entry)
 SECTIONS {
     .text : { KEEP(*(.text.entry)) *(.text .text.*) } > RAM
     .rodata : { *(.rodata .rodata.*) } > RAM
-    .data : { *(.data .data.*) } > RAM
-    .bss (NOLOAD) : { *(.bss .bss.* COMMON) } > RAM
-    ASSERT(SIZEOF(.data) + SIZEOF(.bss) == 0, "statics are not initialised here")
+    /* Loaded with their zeros: nothing clears the memory here. */
+    .data : { *(.data .data.*) *(.bss .bss.* COMMON) } > RAM
     /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) }
 }

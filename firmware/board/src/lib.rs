@@ -19,14 +19,14 @@ pub mod flash;
 pub mod inputs;
 #[cfg(target_arch = "arm")]
 pub mod leds;
-#[cfg(all(target_arch = "arm", feature = "microphone"))]
-pub mod microphone;
 #[cfg(target_arch = "arm")]
 pub mod pins;
 #[cfg(target_arch = "arm")]
 pub mod power;
 #[cfg(target_arch = "arm")]
 pub mod radio;
+#[cfg(target_arch = "arm")]
+pub mod recorder;
 #[cfg(target_arch = "arm")]
 pub mod rescue;
 #[cfg(target_arch = "arm")]

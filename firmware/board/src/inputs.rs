@@ -1,4 +1,4 @@
-//! Buttons, plug, battery and temperature.
+//! Buttons, plug, cable of the 3.5 mm input, battery and temperature.
 
 use sensors::{BUTTONS, Button};
 
@@ -8,14 +8,25 @@ use crate::registers::{CLOCKS, modify, read};
 const PINS_19_AND_42: usize = 0x40_0098;
 const PINS_20_21_AND_24: usize = 0x40_009C;
 const PINS_0_TO_31: usize = 0x40_00BC;
+const PULLS_32_AND_UP: usize = 0x40_00A0;
 
 /// High when the box is plugged in, as the original firmware reads it (`0x803510`).
 pub fn plugged_in() -> bool {
     read(PINS_19_AND_42) >> 23 & 1 == 1
 }
 
-/// Makes the buttons inputs. USB boot has done it, but a start on battery has not.
-pub fn prepare_buttons() {
+/// Whether something is in the 3.5 mm input: GPIO 42, high when it is empty for the original
+/// firmware, which reads this bit upside down (`0x803510`, application `0x899190`).
+pub fn has_cable() -> bool {
+    read(PINS_19_AND_42) >> 20 & 1 == 1
+}
+
+/// Makes the buttons and the detection of the cable inputs. USB boot has done it for the
+/// buttons, but a start on battery has not.
+pub fn prepare() {
+    const CABLE: u32 = 1 << (42 - 32);
+    modify(BANKS[1].input, 0, CABLE);
+    modify(PULLS_32_AND_UP, CABLE, 0);
     let pins = BUTTONS.iter().filter(|button| button.gpio != 20).fold(0, |pins, button| pins | 1 << button.gpio);
     modify(BANKS[0].input, 0, pins);
 }

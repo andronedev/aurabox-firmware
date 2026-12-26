@@ -28,6 +28,7 @@ SECTIONS {
        the stack come after. */
     low_load = ADDR(.data) + SIZEOF(.data);
     .low : AT(low_load) { low_start = .; *(.low) . = ALIGN(4); low_end = .; } > LOW
-    .log (NOLOAD) : { *(.log) . = ALIGN(4); program_end = .; } > RAM
+    /* `late` starts at zero, as `zeroed` does, where there is no room for it below. */
+    .log (NOLOAD) : { late_start = .; *(.late) . = ALIGN(4); late_end = .; *(.log) . = ALIGN(4); program_end = .; } > RAM
     /DISCARD/ : { *(.ARM.exidx*) *(.ARM.extab*) *(.comment) }
 }

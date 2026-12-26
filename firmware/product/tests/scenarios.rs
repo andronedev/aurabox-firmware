@@ -391,3 +391,55 @@ fn the_commands_of_the_original_for_music_and_power() {
     this.home(&[code::SET_SOURCE, 9]);
     assert_eq!(this.product.power(), Power::Standby);
 }
+
+/// Something is put in the 3.5 mm input, or taken out.
+fn plug(this: &mut Box, is_in: bool) {
+    for _ in 0..40 {
+        this.product.cable(is_in);
+        this.wait(10);
+    }
+}
+
+#[test]
+fn a_cable_is_heard_as_soon_as_it_is_in_and_the_last_to_play_wins() {
+    let mut this = Box::knowing(&[PHONE]);
+    this.connect(FIRST, PHONE);
+    this.product.event(FIRST, Event::StreamStarted);
+    this.actions();
+    for i in 0..60 {
+        this.product.cable(i % 7 == 0);
+    }
+    assert!(!this.product.is_input_heard(), "a plug on its way in");
+    plug(&mut this, true);
+    assert!(this.product.is_input_heard() && this.product.source().is_none());
+    assert_eq!(this.actions(), [Action::Press(FIRST, Button::Pause)]);
+    this.product.event(FIRST, Event::StreamSuspended);
+    // The phone plays again, then stops.
+    this.product.event(FIRST, Event::StreamStarted);
+    assert!(!this.product.is_input_heard() && this.product.source() == Some(FIRST));
+    this.product.event(FIRST, Event::StreamSuspended);
+    assert!(this.product.is_input_heard());
+    plug(&mut this, false);
+    assert!(!this.product.is_input_heard());
+}
+
+#[test]
+fn the_play_button_silences_the_cable_and_standby_too() {
+    let mut this = Box::knowing(&[PHONE]);
+    this.connect(FIRST, PHONE);
+    plug(&mut this, true);
+    this.actions();
+    assert_eq!(this.home(&[code::GET_STATE])[6], 1, "it plays, for the home too");
+    this.hold(PLAY, 80);
+    assert!(!this.product.is_input_heard());
+    this.hold(PLAY, 80);
+    assert!(this.product.is_input_heard());
+    this.hold(PLUS, 1_100);
+    assert_eq!(this.actions(), [], "the phone is left alone");
+    this.product.set_power(Power::Standby);
+    plug(&mut this, true);
+    assert!(!this.product.is_input_heard() && this.product.power() == Power::Standby, "it stays off");
+    plug(&mut this, false);
+    plug(&mut this, true);
+    assert!(this.product.is_input_heard() && this.product.power() == Power::On, "but a new cable wakes it");
+}

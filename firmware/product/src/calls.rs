@@ -69,6 +69,10 @@ impl Product {
         }
     }
 
+    pub(crate) fn is_in_call(&self) -> bool {
+        self.calls.has_voice || self.calls.current.is_some()
+    }
+
     pub fn has_voice(&self) -> bool {
         self.calls.has_voice
     }
