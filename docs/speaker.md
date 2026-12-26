@@ -163,7 +163,7 @@ From the RAM, nothing written, until the last line.
 | 2026-12-25, last | about 10 min of loud music without the cable, on the battery, in another room (told by the listener) | the log is lost once the cable is pulled |
 | 2026-12-26, installed | the way back rehearsed, then the program written for good. It starts from the flash; menu, views and animations used and liked (told by the owner) | the views of the music were always full. Rewritten since, see [views](#views) |
 
-Not yet tried on the real box: the song, its names and the beat, the alarm, the sleep timer, the settings kept in the flash, the 3.5 mm input, calls.
+Not yet tried on the real box: the song, its names and the beat, the sleep timer, the settings kept in the flash, the 3.5 mm input, calls.
 
 ## Try it without installing
 

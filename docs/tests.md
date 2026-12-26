@@ -9,7 +9,8 @@ The firmware is installed for good on one real box since 2026-12-26. The rest pa
 | Normal sound of today | yes | **yes**, measured and chosen by ear. Bass boost of today: not heard |
 | Menu, views | yes | **yes** |
 | Song, title and beat | yes, and on eight real songs | installed, not checked in detail |
-| Alarm, sleep timer, 3.5 mm input | yes | no |
+| Alarm | yes | yes |
+| Sleep timer, 3.5 mm input | yes | no |
 | Calls | yes | no. It is not known yet if the radio gives the voice |
 | Backup of the original | yes | **yes**, two identical reads |
 | Install, update | yes | **yes**, once each |
