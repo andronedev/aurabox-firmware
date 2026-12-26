@@ -408,6 +408,8 @@ async def test_the_home_switches_it_off_and_on(world):
     await world.sees("SoundOpened", times=2)
     state = await ask(0xE1)
     assert state[4] == 1 and state[10] == 25, f"on, 25 degrees: {list(state)}"
+    assert await ask(0x32, 27 * 3) == bytes([4, 0x32, 0x55]) and await ask(0x47, 6) == bytes([4, 0x47, 0x55])
+    assert (await ask(0xE1))[13:] == bytes([3, 6, 2]), "brightness, lamp and sound"
     assert world.chip.is_lit()
 
 

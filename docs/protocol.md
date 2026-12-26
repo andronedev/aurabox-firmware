@@ -41,7 +41,7 @@ A command is `code | data`. The answer is `04 | code | 55 | values`, or `04 | co
 | Code | Does | Data | Values of the answer | Original |
 |---|---|---|---|---|
 | `E0` | power | 0 standby, 1 on | | |
-| `E1` | reads the state | | ten bytes, [below](#state) | |
+| `E1` | reads the state | | 13 bytes, [below](#state) | |
 | `E2` | pairing | 0 closed, 1 open | | |
 | `E3` | play or pause | | | |
 | `E4`, `E5` | next, previous | | | |
@@ -58,7 +58,7 @@ A command is `code | data`. The answer is `04 | code | 55 | values`, or `04 | co
 
 | Byte | Content |
 |---|---|
-| 0 | version of this table: 1. Others may come after its ten bytes |
+| 0 | version of this table: 1. Others may come after its last byte |
 | 1 | 1 on, 0 standby |
 | 2 | volume, 0 to 127 |
 | 3 | 1 when there is music, from a device or the 3.5 mm input |
@@ -68,6 +68,11 @@ A command is `code | data`. The answer is `04 | code | 55 | values`, or `04 | co
 | 7 | degrees Celsius, signed; `80` when unknown |
 | 8 | devices connected |
 | 9 | 1 while pairing is open |
+| 10 | brightness, 0 to 7. To set step n, send `32` with 27 × n |
+| 11 | colour of the lamp, 1 to 7 |
+| 12 | bits 0 and 1: sound, as in `E6`. Bit 2: 1 when the clock shows 12 hours |
+
+Bytes 10 to 12 came after version 1.0.0-beta, which sends the first ten only.
 
 ### Screen
 

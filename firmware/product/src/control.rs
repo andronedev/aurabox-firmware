@@ -245,7 +245,7 @@ const REFUSED: u8 = 0xAA;
 
 pub fn accepted(command: u8, values: &[u8]) -> Message {
     let mut message = Message::new(&[code::ANSWER, command, DONE]);
-    for value in &values[..values.len().min(12)] {
+    for value in &values[..values.len().min(13)] {
         message.push(*value);
     }
     message

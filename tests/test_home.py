@@ -56,7 +56,9 @@ def check_protocol():
     body = protocol.picture(rows)
     assert len(body) == 55 and body[5] == 0x21 and body[54] == 0x70  # as in control.rs
     state = protocol.read_state(bytes([1, 1, 56, 1, 3, 6, 1, 0xFE, 2, 0]))
-    assert state.volume == 56 and state.celsius == -2 and state.view is protocol.View.MUSIC and state.links == 2
+    assert state.volume == 56 and state.celsius == -2 and state.view is protocol.View.MUSIC and state.links == 2 and state.lamp is None
+    state = protocol.read_state(bytes([1, 1, 56, 1, 3, 6, 1, 0xFE, 2, 0, 5, 6, 0b101]))
+    assert (state.brightness, state.lamp, state.sound, state.has_12_hours) == (5, protocol.Color.CYAN, 1, True)
     for step in range(17): assert protocol.step_of(protocol.percent_of(step * 127 // 16)) == step
     lights = Lights()
     assert sum(map(bool, sum(lights.spectrum([65535] * 10), []))) == 100

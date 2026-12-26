@@ -253,7 +253,11 @@ fn the_home_reads_the_state_of_the_box() {
     this.product.sensors(-3, 4_150, true);
     let state = this.home(&[code::GET_STATE]);
     assert_eq!(state[..3], [code::ANSWER, code::GET_STATE, 0x55]);
-    assert_eq!(state[3..], [1, 1, 48, 0, 0, 6, 1, 0xFD, 1, 0]);
+    assert_eq!(state[3..13], [1, 1, 48, 0, 0, 6, 1, 0xFD, 1, 0]);
+    for set in [[code::SET_BRIGHTNESS, 81], [code::SET_LAMP, 5], [code::SET_SOUND, 1]] {
+        this.home(&set);
+    }
+    assert_eq!(this.home(&[code::GET_STATE])[13..], [3, 5, 1], "brightness, lamp and sound");
 }
 
 #[test]

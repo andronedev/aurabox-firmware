@@ -30,8 +30,8 @@ With Rust 1.99.0, a fresh copy gives these files, byte for byte (`shasum -a 256 
 
 | File | SHA-256 |
 |---|---|
-| `speaker.bin` | `350d4cdc1030caadcee64dc74c23ec159acf7f274c2ba25e0afbe804ea620a72` |
-| `speaker-calls.bin` | `7df62c6800fb64627b760c637ec0687ecc20e5626cec45a84b57d1194b8c139c` |
+| `speaker.bin` | `3a98265556e26009a703b5cfbb042cc2d5b8b1c526d7408d1e6a1a843c24ebe8` |
+| `speaker-calls.bin` | `d0cdcb9a7db39d050dd8de96df0acd5b5ec54ad3a474d7cab9f04df27a01659c` |
 
 ## USB boot
 

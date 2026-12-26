@@ -84,6 +84,11 @@ class State:
     celsius: int | None
     links: int
     is_pairing: bool
+    brightness: int | None = None
+    """From 0 to 7. None, as those after it, with version 1.0.0-beta."""
+    lamp: Color | None = None
+    sound: int | None = None
+    has_12_hours: bool | None = None
 
 
 class Refused(Exception):
@@ -103,8 +108,9 @@ def read_state(values: bytes) -> State:
     form, is_on, level, is_playing, name, battery, is_plugged, celsius, links, is_pairing = struct.unpack("<7Bb2B", values[:10])
     if form != 1:
         raise ValueError(f"a state of format {form}")
+    settings = (values[10], Color(values[11]), values[12] & 3, bool(values[12] & 4)) if len(values) >= 13 else ()
     return State(bool(is_on), level, bool(is_playing), View(name), battery, bool(is_plugged),
-                 None if celsius == -128 else celsius, links, bool(is_pairing))
+                 None if celsius == -128 else celsius, links, bool(is_pairing), *settings)
 
 
 def step_of(percent: int) -> int:

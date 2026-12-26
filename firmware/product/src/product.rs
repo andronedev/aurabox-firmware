@@ -788,7 +788,7 @@ impl Product {
     fn obey(&mut self, link: LinkId, body: &[u8]) -> Message {
         let Some(name) = body.first().copied() else { return control::refused(0) };
         let Some(command) = Command::read(body) else { return control::refused(name) };
-        let mut values = [0; 10];
+        let mut values = [0; 13];
         let mut length = 0;
         let mut answer = |bytes: &[u8]| {
             values[..bytes.len()].copy_from_slice(bytes);
@@ -855,7 +855,7 @@ impl Product {
         control::accepted(name, &values[..length])
     }
 
-    fn state(&self) -> [u8; 10] {
+    fn state(&self) -> [u8; 13] {
         const FORMAT: u8 = 1;
         let celsius = self.celsius.unwrap_or(i32::from(i8::MIN)).clamp(i8::MIN.into(), i8::MAX.into()) as i8;
         [
@@ -869,6 +869,9 @@ impl Product {
             celsius.to_le_bytes()[0],
             self.peers.iter().filter(|peer| peer.address.is_some()).count() as u8,
             u8::from(self.is_pairing()),
+            self.brightness,
+            self.lamp as u8,
+            self.sound | u8::from(self.has_12_hours) << 2,
         ]
     }
 
